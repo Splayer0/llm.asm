@@ -353,6 +353,13 @@ mac:                                    ; rsi -> 6 bytes
 %ifdef NOVIDEO
 print_bytes:
     push    rax
+    push    rcx
+    cmp     ecx, 0
+    jz      .r
+    cmp     ecx, 4096                     ; hard clamp: never loop on garbage
+    jbe     .ok_len
+    mov     ecx, 4096
+.ok_len:
 .l: cmp     ecx, 0
     jz      .r
     movzx   eax, byte [rsi]
@@ -366,7 +373,8 @@ print_bytes:
     call    putc
     dec     ecx
     jmp     .l
-.r: pop     rax
+.r: pop     rcx
+    pop     rax
     ret
 %endif
 
@@ -512,6 +520,52 @@ parse_ip:                               ; rsi -> digits; eax = address bytes in 
     xor     eax, eax
     ret
 
+http_parse_ip:                          ; rsi -> digits; eax = packet-order ip, 0 = bad; accepts ':' as terminator
+    xor     r8d, r8d
+    xor     r9d, r9d
+.oct:
+    xor     eax, eax
+    xor     ecx, ecx
+.d: movzx   edx, byte [rsi]
+    sub     edx, '0'
+    cmp     edx, 9
+    ja      .e
+    imul    eax, eax, 10
+    add     eax, edx
+    inc     rsi
+    inc     ecx
+    cmp     ecx, 3
+    ja      .bad
+    jmp     .d
+.e: test    ecx, ecx
+    jz      .bad
+    cmp     eax, 255
+    ja      .bad
+    mov     ecx, r9d
+    shl     ecx, 3
+    shl     eax, cl
+    or      r8d, eax
+    inc     r9d
+    cmp     r9d, 4
+    je      .done
+    cmp     byte [rsi], '.'
+    jne     .bad
+    inc     rsi
+    jmp     .oct
+.done:
+    movzx   edx, byte [rsi]             ; the address must be followed by ':' or NUL/space
+    test    edx, edx
+    jz      .ok
+    cmp     edx, ':'
+    je      .ok
+    cmp     edx, ' '
+    jne     .bad
+.ok:mov     eax, r8d
+    ret
+.bad:
+    xor     eax, eax
+    ret
+
 parse_cmdline:
     mov     eax, [mbi_ptr]
     test    eax, eax
@@ -530,6 +584,41 @@ parse_cmdline:
     inc     rsi
     jmp     .tok
 .chk:
+%ifdef NOVIDEO
+    cmp     dword [rsi], 'http'
+    jne     .k1
+    cmp     byte [rsi + 4], '='
+    jne     .nx
+    add     rsi, 5
+    call    http_parse_ip
+    test    eax, eax
+    jz      .nx
+    mov     [cfg_http_ip], eax
+    cmp     byte [rsi], ':'
+    jne     .nx
+    inc     rsi
+    xor     eax, eax
+    xor     ecx, ecx
+.pdec_port:
+    movzx   edx, byte [rsi]
+    sub     edx, '0'
+    cmp     edx, 9
+    ja      .port_done
+    imul    eax, eax, 10
+    add     eax, edx
+    inc     rsi
+    inc     ecx
+    cmp     ecx, 5
+    ja      .port_done
+    jmp     .pdec_port
+.port_done:
+    test    eax, eax
+    jz      .nx
+    mov     [cfg_http_port], eax
+    mov     dword [cfg_http], 1
+    jmp     .nx
+.k1:
+%endif
     cmp     dword [rsi], 'nic='
     jne     .k2
 %ifdef NT_USB
@@ -736,6 +825,74 @@ main:
 %ifdef NOVIDEO
     cmp     dword [ipmode], 0
     je      .tcpdone
+
+    cmp     dword [cfg_http], 0
+    je      .plain_get
+
+    ; http=a.b.c.d:port was given on the boot line: fetch http://ip:port/
+    lea     rsi, [s_http_hdr]
+    call    puts
+    mov     edi, [cfg_http_ip]
+    call    pip
+    mov     al, ':'
+    call    putc
+    mov     edi, [cfg_http_port]
+    call    pdec
+    mov     al, 10
+    call    putc
+    call    http_build_req               ; -> rax = request length, http_req filled
+    mov     r12d, eax                    ; keep length
+    mov     edi, [cfg_http_ip]
+    mov     esi, [cfg_http_port]
+    call    net_tcp_connect
+    test    eax, eax
+    jz      .tcpfail
+    mov     edi, 4000
+    call    net_deadline
+    mov     [tcp_deadline], rax
+.http_loop:
+    call    net_poll
+    cmp     dword [net_tcp_state], 2
+    je      .http_est
+    cmp     dword [net_tcp_state], 4
+    je      .tcpfail
+    mov     rdi, [tcp_deadline]
+    call    net_expired
+    test    eax, eax
+    jz      .http_loop
+    jmp     .tcpfail
+.http_est:
+    lea     rdi, [http_req]
+    mov     esi, r12d
+    call    net_tcp_send
+    mov     edi, eax
+    lea     rsi, [s_tcp_tx]
+    call    puts
+    mov     edi, eax
+    call    pdec
+    mov     al, 10
+    call    putc
+.http_loop2:
+    call    net_poll
+    cmp     dword [net_tcp_rx_len], 0
+    jne     .http_done
+    mov     rdi, [tcp_deadline]
+    call    net_expired
+    test    eax, eax
+    jz      .http_loop2
+    jmp     .http_done
+.http_done:
+    lea     rsi, [s_http_rx]
+    call    puts
+    mov     edi, [net_tcp_rx_len]
+    call    pdec
+    mov     al, 10
+    call    putc
+    call    http_report                    ; split headers / body, print both
+    call    net_tcp_close
+    jmp     .tcpdone
+
+.plain_get:
     lea     rsi, [s_tcp_hdr]
     call    puts
     mov     edi, 0x0202000A              ; 10.0.2.2 (host on QEMU slirp), wire order
@@ -1080,6 +1237,191 @@ refresh:
 %endif
     ret
 
+%ifdef NOVIDEO
+; http_build_req: builds "GET / HTTP/1.1\r\nHost: <ip>:<port>\r\nConnection: close\r\n\r\n"
+; into http_req. Returns rax = length. rbx holds the running pointer.
+http_build_req:
+    push    rbx
+    lea     rbx, [http_req]
+    lea     rsi, [s_req1]
+    call    http_cat
+    mov     edi, [cfg_http_ip]
+    call    http_fmt_ip                    ; advances rbx
+    mov     byte [rbx], ':'
+    inc     rbx
+    mov     eax, [cfg_http_port]
+    call    http_fmt_dec                   ; advances rbx
+    lea     rsi, [s_req2]
+    call    http_cat
+    lea     rax, [http_req]
+    sub     rbx, rax
+    mov     rax, rbx                       ; length
+    pop     rbx
+    ret
+
+http_cat:                                 ; rsi = zstring -> append at rbx, advance rbx
+    push    rax
+.l: lodsb
+    test    al, al
+    jz      .r
+    mov     [rbx], al
+    inc     rbx
+    jmp     .l
+.r: pop     rax
+    ret
+
+http_fmt_ip:                              ; edi = wire-order ip -> writes a.b.c.d at rbx
+    push    rcx
+    push    r8
+    mov     r8d, edi
+    xor     ecx, ecx
+.oct:
+    movzx   eax, r8b
+    call    http_fmt_dec                  ; advances rbx
+    shr     r8d, 8
+    inc     ecx
+    cmp     ecx, 4
+    je      .done
+    mov     byte [rbx], '.'
+    inc     rbx
+    jmp     .oct
+.done:
+    pop     r8
+    pop     rcx
+    ret
+
+http_fmt_dec:                          ; eax = value -> decimal digits appended at rbx
+    push    rcx
+    push    rdx
+    push    r8
+    push    r9
+    push    rsi
+    mov     r9d, 10
+    sub     rsp, 24
+    lea     rsi, [rsp + 23]             ; one past scratch end
+    mov     r8d, 0                      ; digit count
+    test    eax, eax
+    jnz     .loop
+    mov     byte [rsi - 1], '0'
+    lea     rsi, [rsi - 1]
+    mov     r8d, 1
+    mov     ecx, 0                      ; skip .loop entry path
+    jmp     .copy
+.loop:
+    xor     edx, edx                    ; div hi = 0
+    div     r9d                         ; eax = quot, edx = rem
+    add     dl, '0'
+    dec     rsi
+    mov     [rsi], dl
+    inc     r8d
+    test    eax, eax
+    jnz     .loop
+.copy:
+    mov     ecx, r8d
+.cl:
+    movzx   edx, byte [rsi]
+    mov     [rbx], dl
+    inc     rbx
+    inc     rsi
+    dec     ecx
+    jnz     .cl
+    add     rsp, 24
+    pop     rsi
+    pop     r9
+    pop     r8
+    pop     rdx
+    pop     rcx
+    ret
+
+
+; http_report: split at first CRLFCRLF; print status line, body len, then body bytes.
+http_report:
+    push    rbx
+    push    r12
+    push    r13
+    push    r14
+    lea     rbx, [net_tcp_rx_buf]
+    mov     ecx, [net_tcp_rx_len]
+    mov     r12d, -1                    ; split index, -1 = none
+    xor     r13d, r13d                  ; i
+.scan:
+    mov     r14d, ecx
+    sub     r14d, r13d
+    cmp     r14d, 4
+    jb      .no_split
+    lea     rax, [rbx + r13]
+    cmp     byte [rax], 0x0D
+    jne     .next
+    cmp     byte [rax + 1], 0x0A
+    jne     .next
+    cmp     byte [rax + 2], 0x0D
+    jne     .next
+    cmp     byte [rax + 3], 0x0A
+    je      .split
+.next:
+    inc     r13d
+    jmp     .scan
+.split:
+    mov     r12d, r13d
+.no_split:
+    ; header block length (up to split, or whole buffer)
+    cmp     r12d, -1
+    jne     .has_split
+    mov     r14d, ecx
+    jmp     .status
+.has_split:
+    mov     r14d, r12d
+.status:
+    ; print status line: up to first LF inside [0, r14d)
+    xor     r13d, r13d                  ; LF scan
+.sl: cmp     r13d, r14d
+    jae     .sl_done
+    cmp     byte [rbx + r13], 0x0A
+    je      .sl_done
+    inc     r13d
+    jmp     .sl
+.sl_done:
+    lea     rsi, [s_http_status]
+    call    puts
+    lea     rsi, [rbx]                    ; puts advanced rsi past the label NUL
+    mov     ecx, r13d
+    call    print_bytes                 ; status line without trailing NUL
+    mov     al, 10
+    call    putc
+    mov     ecx, [net_tcp_rx_len]       ; print_bytes destroyed ecx
+    ; body = [r12d+4, ecx) or whole buffer when no split
+    cmp     r12d, -1
+    jne     .body_split
+    mov     r13d, 0                     ; body starts at 0
+    mov     r14d, ecx
+    jmp     .print_body
+.body_split:
+    mov     r13d, r12d
+    add     r13d, 4
+    mov     r14d, ecx
+    sub     r14d, r13d
+    cmp     r14d, 0
+    jge     .print_body
+    mov     r14d, 0
+.print_body:
+    lea     rsi, [s_http_body]
+    call    puts
+    mov     edi, r14d
+    call    pdec
+    mov     al, 10
+    call    putc
+    lea     rsi, [rbx + r13]
+    mov     ecx, r14d
+    call    print_bytes
+    mov     al, 10
+    call    putc
+    pop     r14
+    pop     r13
+    pop     r12
+    pop     rbx
+    ret
+%endif
+
 section .rodata
 hexd:   db "0123456789abcdef"
 s_title:db "nettest: NIC diagnostics (PCI and USB)", 10, 0
@@ -1123,6 +1465,12 @@ s_tcp_tx:  db "tcp: tx sent=", 0
 s_tcp_body:db "  body=", 0
 s_get:     db "GET / HTTP/1.0", 13, 10, "Host: 10.0.2.2:8090", 13, 10, "Connection: close", 13, 10, 13, 10
 s_get_end:
+s_http_hdr:  db "http: fetch http://", 0
+s_http_rx:   db "http: rx bytes=", 0
+s_http_status: db "http: status: ", 0
+s_http_body: db "http: body bytes=", 0
+s_req1:      db "GET / HTTP/1.1", 13, 10, "Host: ", 0
+s_req2:      db 13, 10, "Connection: close", 13, 10, 13, 10, 0
 %endif
 s_l_link: db "link=", 0
 s_l_phy:  db " physt=0x", 0
@@ -1162,6 +1510,12 @@ cur_row:    resd 1
 cur_col:    resd 1
 cfg_ip:     resd 1
 cfg_gw:     resd 1
+%ifdef NOVIDEO
+cfg_http:   resd 1
+cfg_http_ip: resd 1
+cfg_http_port: resd 1
+http_req:   resb 512
+%endif
 tcp_deadline: resq 1
 cfg_dhcp:   resd 1
 ipmode:     resd 1
