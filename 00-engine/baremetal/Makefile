@@ -170,6 +170,13 @@ bmnet-test: $(BMNET)/boot.iso
 	  --on "Serving on port 8080" --run "python3 tests/bmnet_check.py http://127.0.0.1:18080 --log $(BMNET)/qemu.log" \
 	  --send q --until "ResetSystem(cold)" --timeout 180
 
+# M4a with the remote engine: browser chat UI -> LAN bridge -> OpenAI-compatible HTTPS endpoint.
+bmnet-remote:
+	$(MAKE) BMNET_DEFS=-DBMNET_REMOTE=1 BMNET_TAG=-remote build/bmnet-remote/boot.iso build/bmnet-remote/boot.img
+
+bmnet-remote-test:
+	$(MAKE) BMNET_DEFS=-DBMNET_REMOTE=1 BMNET_TAG=-remote bmnet-test
+
 .PHONY: $(BMNET)/nasm.flags.force
 $(BMNET)/nasm.flags: $(BMNET)/nasm.flags.force
 	mkdir -p $(BMNET)

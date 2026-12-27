@@ -93,8 +93,9 @@ class Handler(BaseHTTPRequestHandler):
             payload = json.loads(body) if body else {}
         except json.JSONDecodeError:
             payload = {}
-        if not payload.get('model') or payload['model'] in ('test-model',):
-            # bare-metal nettest sends a placeholder model; use the configured one
+        if not payload.get('model') or payload['model'] in ('test-model', 'llm.asm'):
+            # bare-metal nettest and the bmnet web UI send a placeholder model;
+            # forward the configured one instead
             payload['model'] = MODEL
         if 'stream' not in payload:
             payload['stream'] = False

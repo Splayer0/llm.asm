@@ -40,6 +40,9 @@
 %define WD_CODE_INIT 0x4e4d0001
 %define WD_CODE_RUN 0x4e4d0002
 %define MOCK_ECHO_CAP 256
+%ifdef BMNET_REMOTE
+%define NET_TCP_CLIENT 1
+%endif
 
 ; rax = firmware function, remaining arguments in SysV order (up to six).
 efi_call:
@@ -72,8 +75,13 @@ efi_call:
 %include "net/eth_arp.inc"
 %include "net/ipv4_icmp.inc"
 %include "net/udp_dhcp.inc"
+%include "net/tcp_client.inc"
 %include "net/tcp.inc"
 %include "net/http_openai.inc"
+%ifdef BMNET_REMOTE
+%include "net/remote_data.inc"
+%include "net/remote_engine.inc"
+%endif
 
 entry:
     push rbx
@@ -115,7 +123,11 @@ entry:
     call net_stack_init
     test eax,eax
     jz .hold
+%ifdef BMNET_REMOTE
+    lea rdi,[remote_generate_fn]
+%else
     lea rdi,[mock_generate]
+%endif
     call http_register_engine
     say k_serving
 %ifdef BMNET_HANG_TEST
@@ -548,7 +560,11 @@ k_banner: db 'llm.asm bare-metal LAN API (network slice, mock engine), UEFI boot
 k_reloc: db 'Image relocation mismatch; stopping.',13,10,0
 k_pmt: db 'ACPI PM timer port 0x',0
 k_no_pmt: db 'ACPI PM timer not found; net clock falls back to a fixed TSC rate',13,10,0
+%ifdef BMNET_REMOTE
+k_serving: db 'Serving on port 8080 (remote engine -> LAN bridge). q or Esc stops.',13,10,0
+%else
 k_serving: db 'Serving on port 8080 (mock engine). q or Esc stops.',13,10,0
+%endif
 k_requests: db 'HTTP requests: ',0
 k_stopping: db 'Stopping: SNP Shutdown/Stop.',13,10,0
 k_hold: db 'Network unavailable; holding 60 s.',13,10,0
@@ -581,5 +597,8 @@ digits: resb 24
 wide: resw WIDE_CHARS
 %include "drivers/net_snp/snp_state.inc"
 %include "net/net_state.inc"
+%ifdef BMNET_REMOTE
+%include "net/remote_bss.inc"
+%endif
 reserve_align 4096
 virtual_end:
