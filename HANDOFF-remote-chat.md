@@ -8,12 +8,11 @@ Date: 2026-12-27
    `git clone https://github.com/Splayer0/llm.asm.git && cd llm.asm`
 2. Check out the branch with the remote-chat work:
    `git checkout feat/remote-chat`
-3. Copy the uncommitted working tree from shaurxs (he will hand it over):
-   the files listed under "What exists today" are NOT in the public repo yet.
-4. Do not `git push` without shaurxs's go-ahead.
+   (everything — remote engine, docs handoff, tests — is committed and pushed)
+3. Do not `git push` without shaurxs's go-ahead.
 
 Repo: fork of `alesha-pro/llm.asm` — **never push to upstream**; fork only: `Splayer0/llm.asm`.
-Branch: `feat/remote-chat` (**uncommitted** — everything below is working-tree state)
+Branch: `feat/remote-chat` (committed and pushed to the fork)
 Base: `feat/baremetal-tcp` (fork, already pushed) — carries `tools/lan_bridge.py` and the nettest work.
 
 ## Goal
@@ -31,7 +30,7 @@ browser -> POST /v1/chat/completions -> bare-metal web server (bmnet)
 
 SSE/non-stream responses flow back out through the existing `HREQ_STREAM_CB` so the embedded web UI works unchanged.
 
-## What exists today (all UNCOMMITTED)
+## What exists today (committed on `feat/remote-chat`, pushed to fork)
 
 - `00-engine/baremetal/net/remote_engine.inc` — the remote engine (request builder, HTTP POST to bridge, response parser, SSE emission). **Contains a bug (see below).**
 - `00-engine/baremetal/net/remote_data.inc` — strings; `net/remote_bss.inc` — buffers + tcpc_* client state.
@@ -74,10 +73,11 @@ python3 tests/net_qemu.py build/bmnet-remote/boot.iso build/bmnet-remote/qemu.lo
 ## Tasks for the handoff agent (safe, verifiable)
 
 1. **Debug the #UD** (see plan above). Success = `bmnet_remote_check.py` POSTs and gets a non-mock, non-empty answer.
-2. **Docs**: README section in `00-engine/baremetal/README.md` — remote engine, bridge setup, `SUBOS_*` env vars, build flag, firewall port 8124, warning that the API key stays on the host.
-3. **Web UI copy**: embedded UI (net/web_ui.inc) says "Ask bare-metal llm.asm on RTX 3090..." — wrong for remote mode; make the string mode-aware or generic.
-4. **Test polish**: `bmnet_remote_check.py` — increase POST timeout handling, accept `reasoning_content` fallback as pass.
-5. **TLS writeup (research only)**: survey TLS 1.2/1.3-capable stacks for bare-metal x86-64 NASM (BearSSL — TLS 1.2 max, small footprint; mbedTLS — bigger; s2n unsuitable). muxrouter supports TLS 1.2 + 1.3. Deliver a short feasibility doc in this repo or scratch. **Do not write TLS code yet.**
+2. **Rewrite the README** (`00-engine/baremetal/README.md`) — add/update the remote-engine section: what it is (LAN-bridge architecture), bridge setup (`SUBOS_ENDPOINT`, `SUBOS_MODEL`, `SUBOS_API_KEY`/`MUXROUTER_API_KEY` env vars), build flag (`make bmnet-remote`), boot behavior, `NET: Bearer <hex>` from the boot log, firewall (host port 8124 open to the bare-metal host; 8080 plaintext HTTP on the LAN), security warnings (API key never leaves the host; plaintext HTTP only on a trusted LAN; change/rotate the boot token), and known limitations (synchronous inference, caps, interrupts).
+3. **Docs**: `docs/remote-chat.md` (create it) — full walkthrough: prerequisites (Void packages mtools/xorriso/OVMF), bridge launch, QEMU boot test commands, expected serial output, troubleshooting (#UD, no DHCP, connection refused), and how to point it at a different OpenAI-compatible endpoint (change SUBOS_ENDPOINT/SUBOS_MODEL).
+4. **Web UI copy**: embedded UI (net/web_ui.inc) says "Ask bare-metal llm.asm on RTX 3090..." — wrong for remote mode; make the string mode-aware or generic.
+5. **Test polish**: `bmnet_remote_check.py` — increase POST timeout handling, accept `reasoning_content` fallback as pass.
+6. **TLS writeup (research only)**: survey TLS 1.2/1.3-capable stacks for bare-metal x86-64 NASM (BearSSL — TLS 1.2 max, small footprint; mbedTLS — bigger; s2n unsuitable). muxrouter supports TLS 1.2 + 1.3. Deliver a short feasibility doc in this repo or scratch. **Do not write TLS code yet.**
 
 ## Hard rules
 
