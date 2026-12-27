@@ -586,7 +586,7 @@ parse_cmdline:
 .chk:
 %ifdef NOVIDEO
     cmp     dword [rsi], 'http'
-    jne     .k1
+    jne     .p1
     cmp     byte [rsi + 4], '='
     jne     .nx
     add     rsi, 5
@@ -616,6 +616,40 @@ parse_cmdline:
     jz      .nx
     mov     [cfg_http_port], eax
     mov     dword [cfg_http], 1
+    jmp     .nx
+.p1:
+    cmp     dword [rsi], 'post'
+    jne     .k1
+    cmp     byte [rsi + 4], '='
+    jne     .nx
+    add     rsi, 5
+    call    http_parse_ip
+    test    eax, eax
+    jz      .nx
+    mov     [cfg_http_ip], eax
+    cmp     byte [rsi], ':'
+    jne     .nx
+    inc     rsi
+    xor     eax, eax
+    xor     ecx, ecx
+.pdec_port2:
+    movzx   edx, byte [rsi]
+    sub     edx, '0'
+    cmp     edx, 9
+    ja      .port_done2
+    imul    eax, eax, 10
+    add     eax, edx
+    inc     rsi
+    inc     ecx
+    cmp     ecx, 5
+    ja      .port_done2
+    jmp     .pdec_port2
+.port_done2:
+    test    eax, eax
+    jz      .nx
+    mov     [cfg_http_port], eax
+    mov     dword [cfg_http], 1
+    mov     dword [cfg_post], 1
     jmp     .nx
 .k1:
 %endif
@@ -840,7 +874,13 @@ main:
     call    pdec
     mov     al, 10
     call    putc
+    cmp     dword [cfg_post], 0
+    je      .build_get
+    call    http_build_post_req
+    jmp     .build_done
+.build_get:
     call    http_build_req               ; -> rax = request length, http_req filled
+.build_done:
     mov     r12d, eax                    ; keep length
     mov     edi, [cfg_http_ip]
     mov     esi, [cfg_http_port]
@@ -874,13 +914,12 @@ main:
     call    putc
 .http_loop2:
     call    net_poll
-    cmp     dword [net_tcp_rx_len], 0
-    jne     .http_done
+    cmp     dword [net_tcp_state], 3     ; TCP_FIN_WAIT: peer closed ( Connection: close )
+    jae    .http_done
     mov     rdi, [tcp_deadline]
     call    net_expired
     test    eax, eax
     jz      .http_loop2
-    jmp     .http_done
 .http_done:
     lea     rsi, [s_http_rx]
     call    puts
@@ -1259,6 +1298,36 @@ http_build_req:
     pop     rbx
     ret
 
+; http_build_post_req: POST /v1/chat/completions with canned body into http_req.
+http_build_post_req:
+    push    rbx
+    lea     rbx, [http_req]
+    lea     rsi, [s_post1]
+    call    http_cat
+    mov     edi, [cfg_http_ip]
+    call    http_fmt_ip                    ; advances rbx
+    mov     byte [rbx], ':'
+    inc     rbx
+    mov     eax, [cfg_http_port]
+    call    http_fmt_dec                   ; advances rbx
+    lea     rsi, [s_post2]
+    call    http_cat
+    mov     eax, s_post_body_len           ; nasm constant, decimal digits
+    call    http_fmt_dec
+    lea     rsi, [s_post3]
+    call    http_cat
+    lea     rsi, [s_post_body]             ; fixed bytes, not zstring
+    mov     rdi, rbx                       ; append at current write pointer
+    mov     ecx, s_post_body_len
+    cld
+    rep     movsb
+    mov     rbx, rdi                       ; advance write pointer
+    lea     rax, [http_req]
+    sub     rbx, rax
+    mov     rax, rbx
+    pop     rbx
+    ret
+
 http_cat:                                 ; rsi = zstring -> append at rbx, advance rbx
     push    rax
 .l: lodsb
@@ -1471,6 +1540,12 @@ s_http_status: db "http: status: ", 0
 s_http_body: db "http: body bytes=", 0
 s_req1:      db "GET / HTTP/1.1", 13, 10, "Host: ", 0
 s_req2:      db 13, 10, "Connection: close", 13, 10, 13, 10, 0
+s_post1:     db "POST /v1/chat/completions HTTP/1.1", 13, 10, "Host: ", 0
+s_post2:     db 13, 10, "Connection: close", 13, 10, "Content-Type: application/json", 13, 10, "Content-Length: ", 0
+s_post3:     db 13, 10, 13, 10, 0
+s_post_body: db '{"model":"test-model","stream":false,"messages":[{"role":"user","content":"say pong"}]}'
+s_post_body_end:
+s_post_body_len equ s_post_body_end - s_post_body
 %endif
 s_l_link: db "link=", 0
 s_l_phy:  db " physt=0x", 0
@@ -1512,6 +1587,7 @@ cfg_ip:     resd 1
 cfg_gw:     resd 1
 %ifdef NOVIDEO
 cfg_http:   resd 1
+cfg_post:   resd 1
 cfg_http_ip: resd 1
 cfg_http_port: resd 1
 http_req:   resb 512
