@@ -11,8 +11,9 @@ extern nic_init, nic_link, nic_send, nic_recv, nic_mac, nic_type, nic_skip_pci
 %ifdef NT_R8169
 extern r8169_info
 %endif
-extern net_init, net_poll, net_stat, net_last
+extern net_init, net_poll, net_stat, net_last, net_deadline, net_expired
 extern dhcp_acquire, dhcp_refresh, dhcp_ip, dhcp_gw
+extern net_tcp_connect, net_tcp_send, net_tcp_close, net_tcp_state, net_tcp_rx_len, net_tcp_rx_buf
 %ifdef NT_USB
 extern usbnic_stat
 %endif
@@ -347,6 +348,27 @@ mac:                                    ; rsi -> 6 bytes
     pop     rcx
     pop     rax
     ret
+
+; ─── print_bytes: rsi = ptr, ecx = len (NOVIDEO only; raw printable chars)
+%ifdef NOVIDEO
+print_bytes:
+    push    rax
+.l: cmp     ecx, 0
+    jz      .r
+    movzx   eax, byte [rsi]
+    inc     rsi
+    cmp     al, 0x20
+    jb      .q
+    cmp     al, 0x7E
+    jbe     .ok
+.q: mov     al, '?'
+.ok:
+    call    putc
+    dec     ecx
+    jmp     .l
+.r: pop     rax
+    ret
+%endif
 
 ; ---------------------------------------------------------------------------
 ; list Ethernet controllers (PCI base class 2): bus:dev.fn vendor:device
@@ -711,6 +733,73 @@ main:
     call    net_init
     mov     dword [ipmode], 1
 .noip:
+%ifdef NOVIDEO
+    cmp     dword [ipmode], 0
+    je      .tcpdone
+    lea     rsi, [s_tcp_hdr]
+    call    puts
+    mov     edi, 0x0202000A              ; 10.0.2.2 (host on QEMU slirp), wire order
+    mov     esi, 8090
+    call    net_tcp_connect
+    test    eax, eax
+    jz      .tcpfail
+    mov     edi, 4000                   ; 4 s timeout (TSC rate unmeasured; DHCP uses the same g_mhz)
+    call    net_deadline
+    mov     [tcp_deadline], rax
+.tcploop:
+    call    net_poll
+    cmp     dword [net_tcp_state], 2     ; TCP_EST
+    je      .tcpest
+    cmp     dword [net_tcp_state], 4     ; TCP_RESET
+    je      .tcpfail
+    mov     rdi, [tcp_deadline]
+    call    net_expired
+    test    eax, eax
+    jz      .tcploop
+    jmp     .tcpfail
+.tcpfail:
+    lea     rsi, [s_tcp_fail]
+    call    puts
+    jmp     .tcpdone
+.tcpest:
+    lea     rsi, [s_tcp_ok]
+    call    puts
+    ; send a small HTTP GET to the echo server (it replies with a fixed body)
+    lea     rdi, [s_get]
+    mov     esi, (s_get_end - s_get)
+    call    net_tcp_send
+    mov     edi, eax               ; 1 = send returned ok, 0 = failed
+    lea     rsi, [s_tcp_tx]
+    call    puts                   ; puts preserves rax
+    mov     edi, eax               ; eax still holds send result
+    call    pdec
+    mov     al, 10
+    call    putc
+    xor     r14d, r14d            ; second poll phase for the reply
+.tcploop2:
+    call    net_poll
+    cmp     dword [net_tcp_rx_len], 0
+    jne     .gotreply
+    mov     rdi, [tcp_deadline]
+    call    net_expired
+    test    eax, eax
+    jz      .tcploop2
+    jmp     .gotreply
+.gotreply:
+    lea     rsi, [s_tcp_rx]
+    call    puts
+    mov     edi, [net_tcp_rx_len]
+    call    pdec
+    lea     rsi, [s_tcp_body]
+    call    puts
+    lea     rsi, [net_tcp_rx_buf]
+    mov     ecx, [net_tcp_rx_len]
+    call    print_bytes
+    mov     al, 10
+    call    putc
+    call    net_tcp_close
+.tcpdone:
+%endif
 
 .loop:
     inc     dword [seq]
@@ -1025,6 +1114,16 @@ s_u_len: db " lastlen=", 0
 s_pci:  db "Ethernet controllers (bus:dev.fn vendor:device):", 10, 0
 s_mac:  db "mac ", 0
 s_payload: db "nettest frame!", 0
+%ifdef NOVIDEO
+s_tcp_hdr: db "tcp: connect to 10.0.2.2:8090...", 10, 0
+s_tcp_ok:  db "tcp: ESTABLISHED", 10, 0
+s_tcp_fail:db "tcp: handshake failed", 10, 0
+s_tcp_rx:  db "tcp: rx bytes=", 0
+s_tcp_tx:  db "tcp: tx sent=", 0
+s_tcp_body:db "  body=", 0
+s_get:     db "GET / HTTP/1.0", 13, 10, "Host: 10.0.2.2:8090", 13, 10, "Connection: close", 13, 10, 13, 10
+s_get_end:
+%endif
 s_l_link: db "link=", 0
 s_l_phy:  db " physt=0x", 0
 s_l_seq:  db " round=", 0
@@ -1063,6 +1162,7 @@ cur_row:    resd 1
 cur_col:    resd 1
 cfg_ip:     resd 1
 cfg_gw:     resd 1
+tcp_deadline: resq 1
 cfg_dhcp:   resd 1
 ipmode:     resd 1
 seq:        resd 1

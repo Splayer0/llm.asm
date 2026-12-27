@@ -536,6 +536,7 @@ NT_DIR   := $(SHARED_DIR)/net/nettest
 NT_BUILD := $(BUILD)/nettest
 NT_USB   := $(filter usb_ecm,$(NET_DRIVERS))
 NT_MODS  := $(addprefix $(NT_BUILD)/,pci.o $(addsuffix .o,$(NET_CORE) $(NET_DRIVERS)))
+NT_MODS  += $(NT_BUILD)/tcpclient.o
 NT_FLAGS := $(if $(filter r8169,$(NET_DRIVERS)),-DNT_R8169) $(if $(NT_USB),-DNT_USB)
 ifneq ($(NT_USB),)
 NT_MODS  += $(addprefix $(NT_BUILD)/,xhci_drivers_net.o xhci.o usb2ps2.o)
@@ -554,6 +555,8 @@ $(NT_BUILD)/video.o: $(NT_DIR)/nettest.asm $(P2_DIR)/font8x8.inc | $(NT_BUILD)
 $(NT_BUILD)/serial.o: $(NT_DIR)/nettest.asm $(P2_DIR)/font8x8.inc | $(NT_BUILD)
 	$(NASM) -f elf64 -DNOVIDEO $(NT_FLAGS) -I$(P2_DIR)/ $< -o $@
 
+$(NT_BUILD)/netstack.o: $(SHARED_DIR)/net/netstack.asm $(NT_DEPS) | $(NT_BUILD)
+	$(NASM) -f elf64 -DBARE_METAL -DNET_TCP_CLIENT -I$(SHARED_DIR)/usb/ $< -o $@
 $(NT_BUILD)/%.o: $(SHARED_DIR)/net/%.asm $(NT_DEPS) | $(NT_BUILD)
 	$(NT_AS)
 

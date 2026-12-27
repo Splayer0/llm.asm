@@ -48,6 +48,16 @@ global net_rx_src_ip
 global net_rx_src_port
 global net_stat
 global net_last
+global net_csum
+global arp_lookup
+global arp_request
+global g_ip
+global g_gw
+global g_mask
+global g_ipid
+%ifdef NET_TCP_CLIENT
+extern net_tcp_rx
+%endif
 extern nic_send
 extern nic_recv
 extern nic_mac
@@ -364,7 +374,24 @@ net_poll:
     je      .udp
     cmp     byte [rbx + 23], 1
     je      .icmp
+%ifdef NET_TCP_CLIENT
+    cmp     byte [rbx + 23], 6
+    je      .tcp
+%endif
     jmp     .cont
+
+; ---- TCP (one active-open client connection; NET_TCP_CLIENT builds only) -----
+%ifdef NET_TCP_CLIENT
+.tcp:
+    push    rdx
+    lea     rsi, [rbx + 14]
+    add     rsi, r14                    ; -> TCP segment
+    sub     edx, r14d                   ; TCP segment length
+    mov     edi, [rbx + 26]             ; source ip (wire order)
+    call    net_tcp_rx
+    pop     rdx
+    jmp     .cont
+%endif
 
 ; ---- ICMP echo request -----------------------------------------------------
 .icmp:
