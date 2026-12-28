@@ -8,6 +8,57 @@ Connect to the IPv4 address and port printed by `/net`. Use the boot token in th
 
 Only the local keyboard or serial console can enable remote tools with `/httptools on`. The local `/tools` permission must also be on. `/httptools off` or `/reset` disables remote tools again. The listener uses plaintext HTTP. [Security and disclosure policy](../../SECURITY.md)
 
+## Remote chat engine (LAN bridge mode)
+
+`bmnet-remote` builds the bare-metal UEFI network slice (`bmnet.asm` with `-DBMNET_REMOTE=1`) using `net/remote_engine.inc` instead of the local mock engine. The bare-metal host serves the embedded web UI and OpenAI-compatible HTTP API on port `8080` and forwards inference over plain HTTP to a host-side LAN bridge (`tools/lan_bridge.py`), which terminates HTTPS and injects the upstream API key:
+
+```text
+browser -> POST /v1/chat/completions -> bmnet (port 8080, plain HTTP)
+                                     -> net/remote_engine.inc (TCP client)
+                                     -> tools/lan_bridge.py (port 8124, plain HTTP)
+                                     -> upstream OpenAI-compatible HTTPS API (e.g. muxrouter)
+```
+
+For the complete setup, QEMU test walkthrough, and troubleshooting guide, see [`docs/remote-chat.md`](../../docs/remote-chat.md).
+
+### Bridge setup
+
+Start `tools/lan_bridge.py` on the host machine before sending chat requests. The bridge reads its configuration from environment variables:
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `SUBOS_ENDPOINT` | `https://muxrouter.arthurus36.cloud/v1` | Upstream OpenAI-compatible base URL |
+| `SUBOS_MODEL` | `qwen4-35b-a3b` | Model ID substituted for placeholder names (`llm.asm`, `test-model`) |
+| `SUBOS_API_KEY` | *(required; falls back to `MUXROUTER_API_KEY`, then `OPENAI_API_KEY`)* | Upstream Bearer token (never sent to the bare-metal host) |
+| `LAN_HOST` | `0.0.0.0` | Bridge bind address |
+| `LAN_PORT` | `8124` | Bridge listen port |
+| `LAN_MAX_BODY` | `8192` | Maximum proxied request body size in bytes |
+
+### Build and boot
+
+```sh
+make bmnet-remote
+make bmnet-remote-test
+```
+
+`make bmnet-remote` compiles `build/bmnet-remote/BOOTX64.EFI` and packages `build/bmnet-remote/boot.iso` (El Torito) and `build/bmnet-remote/boot.img` (GPT USB). To target a bridge IP or port other than QEMU slirp's `10.0.2.2:8124`, override `REMOTE_SRV_IP` (little-endian packed IPv4 hex) and `REMOTE_SRV_PORT` in `BMNET_DEFS` (for example, `192.168.1.10` is `0x0a01a8c0`).
+
+On boot, `bmnet-remote` initializes the UEFI SNP NIC, obtains a DHCP lease, prints `NET: http://<ip>:8080/` and `NET: Bearer <32-hex-token>` to the console/serial log, and enters the polling loop (`Serving on port 8080 (remote engine -> LAN bridge). q or Esc stops.`). Pressing `q` or `Esc` shuts down SNP cleanly and calls `ResetSystem(cold)`. The mock build (`make bmnet` / `make bmnet-test`) remains unchanged.
+
+### Firewall and security
+
+- **Firewall**: Allow inbound TCP `8124` on the bridge host from the bare-metal machine's LAN IP (or QEMU slirp `10.0.2.2`). Allow TCP `8080` from your browser workstation to the bare-metal machine.
+- **API key isolation**: `SUBOS_API_KEY` / `MUXROUTER_API_KEY` stays strictly in the bridge host's environment; the bare-metal image never sees the key or TLS credentials. Never commit keys to the repository or logs.
+- **Plaintext HTTP on LAN**: Both port `8080` (browser <-> bare-metal) and port `8124` (bare-metal <-> bridge) are unencrypted HTTP. Run only on a trusted private LAN or localhost QEMU port-forward — never expose either port to the public internet.
+- **Boot token rotation**: `bmnet` generates a fresh 128-bit Bearer token (`NET: Bearer <hex>`) on every boot. Rebooting the appliance rotates the token; treat serial/console logs containing the token as sensitive while the session is active.
+
+### Known limitations
+
+- **Synchronous inference**: `remote_engine.inc` runs synchronously inside the HTTP RX poll loop. While an upstream request is in flight (up to the 90 s `RM_DEADLINE_MS` deadline, with the 60 s UEFI watchdog re-armed every 500 ms), other HTTP clients and console input are blocked until the response completes or times out.
+- **Fixed buffer caps**: `RM_REQ_CAP` is 32 KiB, `RM_TX_CAP` is 40 KiB, `RM_BODY_CAP` is 32 KiB (raw upstream HTTP response including headers), `RM_ANSWER_CAP` is 16 KiB, and `HTTP_GEN_BUF_CAP` is 64 KiB. Oversized upstream responses are truncated by design.
+- **Reasoning models**: The upstream request is non-streaming (`"stream": false`) and then re-emitted locally through `HREQ_STREAM_CB` (supporting both SSE and JSON clients). With small `max_tokens`, reasoning models can spend the budget before emitting `content`, returning `content: null` or `""`; the engine falls back to `reasoning_content`, and callers should pass `max_tokens >= 512`.
+- **Single-core polling**: Runs in UEFI boot services with no hardware interrupts or concurrent request handling.
+
 ## Historical M0 firmware tests
 
 M0 boots a hand-built AMD64 PE32+ EFI application, loads the Qwen3 ASML v2 model and the GA10x R610 ELF from the boot volume, exits firmware boot services and accepts commands over COM1. Both the El Torito DVD and GPT USB images passed on Q35/KVM with OVMF, 4 GiB of guest RAM and standard VGA. The guest and native test executable run the same NASM firmware-data and page-table code.

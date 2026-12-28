@@ -75,11 +75,12 @@ efi_call:
 %include "net/eth_arp.inc"
 %include "net/ipv4_icmp.inc"
 %include "net/udp_dhcp.inc"
+%ifdef BMNET_REMOTE
 %include "net/tcp_client.inc"
+%endif
 %include "net/tcp.inc"
 %include "net/http_openai.inc"
 %ifdef BMNET_REMOTE
-%include "net/remote_data.inc"
 %include "net/remote_engine.inc"
 %endif
 
@@ -555,7 +556,11 @@ data_page:
 acpi20_guid: dd 0x8868e871
     dw 0xe4f1,0x11d3
     db 0xbc,0x22,0x00,0x80,0xc7,0x3c,0x88,0x81
+%ifdef BMNET_REMOTE
+k_banner: db 'llm.asm bare-metal LAN API (network slice, remote engine), UEFI boot services',13,10
+%else
 k_banner: db 'llm.asm bare-metal LAN API (network slice, mock engine), UEFI boot services',13,10
+%endif
     db 'No GPU access. q or Esc stops and resets.',13,10,0
 k_reloc: db 'Image relocation mismatch; stopping.',13,10,0
 k_pmt: db 'ACPI PM timer port 0x',0
@@ -577,6 +582,9 @@ K_MOCK_PREFIX_LEN equ $-k_mock_prefix
 %include "drivers/net_snp/snp_data.inc"
 %include "net/net_data.inc"
 %include "net/web_ui.inc"
+%ifdef BMNET_REMOTE
+%include "net/remote_data.inc"
+%endif
 align 512, db 0
 data_end:
 absolute data_end

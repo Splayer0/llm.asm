@@ -1,6 +1,6 @@
 ; ============================================================================
 ; net/remote_data.inc - strings for the BMNET_REMOTE engine (net/remote_engine.inc).
-; Included only when BMNET_REMOTE is defined.
+; Included only when BMNET_REMOTE is defined (in the data section).
 ; ============================================================================
 
 %ifdef BMNET_REMOTE
@@ -40,7 +40,5 @@ K_RM_FINISH_LEN equ $-k_rm_finish_length-1
 
 k_rm_err:           db '[error: upstream endpoint unavailable]',0
 K_RM_ERR_LEN equ $-k_rm_err-1
-
-k_rm_serving:       db 'Serving on port 8080 (remote engine -> LAN bridge). q or Esc stops.',13,10,0
 
 %endif ; BMNET_REMOTE

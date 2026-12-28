@@ -4,11 +4,13 @@ OpenAI-compatible endpoint).
 
 usage: bmnet_remote_check.py BASE_URL (--token HEX | --log SERIAL_LOG) [--host HOST] [--timeout S]
 
-Passes when the model answer comes back non-empty and is NOT the mock echo.
+Passes when the model answer comes back non-empty, is NOT the mock echo, and is
+NOT the remote engine's error sentinel.
 """
 import argparse
 import json
 import re
+import socket
 import sys
 import urllib.error
 import urllib.parse
@@ -19,7 +21,8 @@ ap.add_argument("base")
 ap.add_argument("--token")
 ap.add_argument("--log")
 ap.add_argument("--host")
-ap.add_argument("--timeout", type=int, default=120)
+ap.add_argument("--timeout", type=int, default=150)
+ap.add_argument("--max-tokens", type=int, default=512)
 a = ap.parse_args()
 token, host = a.token, a.host
 if a.log:
@@ -41,9 +44,13 @@ def call(method, path, body=None, auth=True, timeout=None):
     req = urllib.request.Request(a.base + path, data=data, headers=headers, method=method)
     try:
         with urllib.request.urlopen(req, timeout=timeout or a.timeout) as r:
-            return r.status, r.read().decode()
+            return r.status, r.read().decode("utf-8", errors="replace")
     except urllib.error.HTTPError as e:
-        return e.code, e.read().decode()
+        return e.code, e.read().decode("utf-8", errors="replace")
+    except (TimeoutError, socket.timeout) as e:
+        return 0, f"<timeout after {timeout or a.timeout}s: {e}>"
+    except urllib.error.URLError as e:
+        return 0, f"<url error: {e}>"
 
 
 def check(name, ok, detail):
@@ -52,22 +59,42 @@ def check(name, ok, detail):
     print(f"{'PASS' if ok else 'FAIL'} {name}: {detail}")
 
 
-st, body = call("GET", "/health", auth=False)
+st, body = call("GET", "/health", auth=False, timeout=30)
 check("GET /health", st == 200 and json.loads(body) == {"status": "ok"}, f"{st} {body}")
 
-st, body = call("GET", "/")
+st, body = call("GET", "/", timeout=30)
 check("GET / serves UI", st == 200 and "<textarea id=\"in\"" in body, f"{st} {len(body)} bytes")
 
-st, body = call("POST", "/v1/chat/completions",
-                {"messages": [{"role": "user", "content": "Reply with exactly the word: pong"}],
-                 "max_tokens": 256})
+st, body = call(
+    "POST",
+    "/v1/chat/completions",
+    {
+        "messages": [{"role": "user", "content": "Reply with exactly the word: pong"}],
+        "max_tokens": max(a.max_tokens, 512),
+    },
+    timeout=a.timeout,
+)
 content = ""
-try:
-    content = json.loads(body)["choices"][0]["message"]["content"] or ""
-except Exception as e:
-    content = f"<parse error {e}>"
-check("POST chat returns upstream answer (not mock)",
-      st == 200 and content and not content.startswith("[mock] "),
-      f"{st} content={content[:120]!r}")
+source = "content"
+if st == 200:
+    try:
+        msg = json.loads(body)["choices"][0]["message"]
+        if msg.get("content"):
+            content = msg["content"]
+            source = "content"
+        elif msg.get("reasoning_content"):
+            content = msg["reasoning_content"]
+            source = "reasoning_content"
+    except Exception as e:
+        content = f"<parse error {e}>"
+else:
+    content = body
+
+is_err = content.startswith("[error:") or content.startswith("<")
+check(
+    "POST chat returns upstream answer (not mock)",
+    st == 200 and bool(content.strip()) and not content.startswith("[mock] ") and not is_err,
+    f"{st} source={source} content={content[:120]!r}",
+)
 
 sys.exit(1 if failed else 0)

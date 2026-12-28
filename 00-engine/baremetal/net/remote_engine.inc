@@ -31,7 +31,7 @@
 %define RM_TX_CAP       40960              ; RM_REQ_CAP + HTTP headroom
 %define RM_BODY_CAP     32768              ; raw response incl. headers
 %define RM_ANSWER_CAP   16384              ; decoded answer text
-%define RM_EMIT_PIECE   512
+%define RM_EMIT_PIECE   128                ; <= 252 (http_utf8_carry is 256 B)
 %define RM_DEADLINE_MS  90000
 
 ; ---------------------------------------------------------------------------
@@ -67,7 +67,7 @@ remote_generate_fn:
     lea rsi,[k_rm_req_mid2]
     call http_buf_puts
     mov rcx,[r12+HREQ_MSG_COUNT]
-    mov rdx,[r12+HREQ_MSGS_PTR]
+    mov rbx,[r12+HREQ_MSGS_PTR]
     xor r15d,r15d                       ; message index
 .msg:
     test rcx,rcx
@@ -77,11 +77,9 @@ remote_generate_fn:
     lea rsi,[k_rm_comma]
     call http_buf_puts
 .no_comma:
-    mov rax,[rdx]                       ; role
-    push rcx
-    push rdx
     lea rsi,[k_rm_msg_open]
     call http_buf_puts
+    mov rax,[rbx]                       ; role (read after http_buf_puts, which clobbers al)
     cmp rax,0
     jne .mrole1
     lea rsi,[k_rm_role_sys]
@@ -97,21 +95,20 @@ remote_generate_fn:
     call http_buf_puts
     lea rsi,[k_rm_content_open]
     call http_buf_puts
-    pop rdx
-    pop rcx
-    mov rsi,[rdx+8]                     ; text ptr
-    mov edx,[rdx+16]                    ; text len
+    mov rsi,[rbx+8]                     ; text ptr
+    mov rdx,[rbx+16]                    ; text len
     call json_escape_append
     lea rsi,[k_rm_msg_close]
     call http_buf_puts
     inc r15
-    add rdx,HTTP_MSG_ENTRY_SZ
+    add rbx,HTTP_MSG_ENTRY_SZ
     dec rcx
     jmp .msg
 .msgs_done:
     lea rsi,[k_rm_req_close]
     call http_buf_puts
-    sub rdi,[remote_req]
+    lea rax,[remote_req]
+    sub rdi,rax
     mov [remote_req_len],edi
     ; ---- POST to the bridge ----
     lea rdi,[remote_req]
@@ -163,7 +160,7 @@ remote_post:
     lea rsi,[k_rm_head]
     call http_buf_puts
     mov esi,REMOTE_SRV_IP
-    call net_fmt_ip                     ; rax = NUL-terminated ip string (net_fmt_buf)
+    call net_fmt_ip                     ; rax = ptr to NUL terminator in remote_tx
     mov rdi,rax
     mov byte [rdi],':'
     inc rdi
@@ -178,24 +175,37 @@ remote_post:
     mov rsi,r12
     mov rdx,r13
     call http_buf_putn
-    sub rdi,[remote_tx]
+    lea rax,[remote_tx]
+    sub rdi,rax
     mov r13d,edi                        ; total bytes to send
     ; ---- connect (active open); consumer = remote_consume ----
     mov edi,REMOTE_SRV_IP
     mov esi,REMOTE_SRV_PORT
     lea rax,[remote_place]              ; out-of-order writer (absolute offset)
     mov [tcpc_place],rax
-    lea rax,[remote_skip]                ; newly-in-order byte counter
+    lea rax,[remote_skip]               ; newly-in-order byte counter
     mov [tcpc_skip],rax
     lea rdx,[remote_consume]            ; in-order consumer
     call tcpc_connect
     test eax,eax
     jz .fail
-    lea rdi,[remote_tx]
-    mov esi,r13d
+    ; ---- send in MSS-sized chunks (tcpc_send max = 1460 bytes) ----
+    lea r12,[remote_tx]
+.send_chunk:
+    test r13d,r13d
+    jz .sent
+    mov ebx,1460
+    cmp r13d,ebx
+    cmovb ebx,r13d
+    mov rdi,r12
+    mov esi,ebx
     call tcpc_send
     test eax,eax
     jz .fail
+    add r12,rbx
+    sub r13d,ebx
+    jmp .send_chunk
+.sent:
     ; ---- pump until peer FIN / deadline ----
     call net_now_ms
     mov r14,rax
@@ -284,7 +294,7 @@ remote_consume:
 ; ---------------------------------------------------------------------------
 remote_place:
     mov rax,rdi                         ; stream offset
-    lea rcx,[rax+rdx]                    ; end offset
+    lea rcx,[rax+rdx]                   ; end offset
     cmp rcx,RM_BODY_CAP
     ja .no
     lea rdi,[remote_body]
@@ -386,7 +396,7 @@ remote_emit_answer:
     mov r12,rdi                         ; buf
     mov r13,rsi                         ; len
     lea r15,[r12+r13]                   ; JSON end bound
-    ; "content" (quoted-key match); require a string value, else reasoning_content
+    ; "content" (quoted-key match); require a non-empty string value, else reasoning_content
     lea rdx,[k_rm_key_content]
     mov r8d,K_RM_KEY_CONTENT_LEN
     call remote_find_key
@@ -394,6 +404,11 @@ remote_emit_answer:
     jz .reasoning
     cmp byte [rax],'"'
     jne .reasoning
+    lea rcx,[rax+1]
+    cmp rcx,r15
+    jae .reasoning
+    cmp byte [rcx],'"'                  ; empty "" -> try reasoning_content
+    je .reasoning
     jmp .have_value
 .reasoning:
     lea rdx,[k_rm_key_reasoning]
@@ -410,6 +425,8 @@ remote_emit_answer:
     call json_parse_string
     cmp rax,-1
     je .fail
+    test rax,rax
+    jz .fail
     mov r14,rax                         ; decoded byte length
     xor r13d,r13d                       ; offset
     mov r12,[remote_cur_req]
@@ -425,19 +442,20 @@ remote_emit_answer:
     call utf8_fit_prefix
     test rax,rax
     jz .emit_raw
-    mov esi,eax
+    mov ebx,eax
     jmp .emit_go
 .emit_raw:
-    mov esi,1                           ; malformed lead byte: force progress
+    mov ebx,1                           ; malformed lead byte: force progress
 .emit_go:
     lea rdi,[remote_answer]
     add rdi,r13
+    mov esi,ebx
     mov rdx,[remote_cur_req]
     mov rdx,[rdx+HREQ_CB_CTX]
     call r12
     test eax,eax
     jz .done
-    add r13,rax
+    add r13,rbx
     jmp .emit
 .done:
     mov eax,1
@@ -474,10 +492,17 @@ remote_find_key:
 .hit:
     lea rsi,[rbx+r8]
     call json_skip_ws
+    cmp rsi,r15
+    jae .no
     cmp byte [rsi],':'
-    jne .no
+    je .colon
+    inc rbx
+    jmp .find
+.colon:
     inc rsi
     call json_skip_ws
+    cmp rsi,r15
+    jae .no
     mov rax,rsi
     pop rcx
     pop rbx

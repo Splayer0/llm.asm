@@ -21,7 +21,7 @@ USB_OUT ?= build/llm-asm-$(TARGET)-usb.img
 NVIDIA ?= build/open-gpu-kernel-modules-610.43.02
 NVPROBE := build/nvprobe
 
-.PHONY: all qwen35-efi iso usb-img media boot verify test-net clean fuzz fuzz-replay nvprobe nvprobe-audit bmnet bmnet-test netprobe netprobe-test bmload test-bmload bmload-test bmb-media bmb-blobs-test bmb bmb-audit bmb-audit-all bmb-sim-m1 bmb-sim-m2 ehsim ehsim-test m3blob m3sim m3hw m3hw-audit m5blob m5sim m5sim-test m5hw m5hw-audit
+.PHONY: all qwen35-efi iso usb-img media boot verify test-net clean fuzz fuzz-replay nvprobe nvprobe-audit bmnet bmnet-test bmnet-remote bmnet-remote-test netprobe netprobe-test bmload test-bmload bmload-test bmb-media bmb-blobs-test bmb bmb-audit bmb-audit-all bmb-sim-m1 bmb-sim-m2 ehsim ehsim-test m3blob m3sim m3hw m3hw-audit m5blob m5sim m5sim-test m5hw m5hw-audit
 
 all: build/BOOTX64.EFI build/libgpu.so
 
@@ -175,7 +175,10 @@ bmnet-remote:
 	$(MAKE) BMNET_DEFS=-DBMNET_REMOTE=1 BMNET_TAG=-remote build/bmnet-remote/boot.iso build/bmnet-remote/boot.img
 
 bmnet-remote-test:
-	$(MAKE) BMNET_DEFS=-DBMNET_REMOTE=1 BMNET_TAG=-remote bmnet-test
+	$(MAKE) BMNET_DEFS=-DBMNET_REMOTE=1 BMNET_TAG=-remote build/bmnet-remote/boot.iso
+	python3 tests/net_qemu.py build/bmnet-remote/boot.iso build/bmnet-remote/qemu.log --nic e1000 --rom --fwd 18080 \
+	  --on "Serving on port 8080" --run "python3 tests/bmnet_remote_check.py http://127.0.0.1:18080 --log build/bmnet-remote/qemu.log" \
+	  --send q --until "ResetSystem(cold)" --timeout 240
 
 .PHONY: $(BMNET)/nasm.flags.force
 $(BMNET)/nasm.flags: $(BMNET)/nasm.flags.force
