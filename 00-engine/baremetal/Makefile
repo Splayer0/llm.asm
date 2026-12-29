@@ -21,7 +21,7 @@ USB_OUT ?= build/llm-asm-$(TARGET)-usb.img
 NVIDIA ?= build/open-gpu-kernel-modules-610.43.02
 NVPROBE := build/nvprobe
 
-.PHONY: all qwen35-efi iso usb-img media boot verify test-net clean fuzz fuzz-replay nvprobe nvprobe-audit bmnet bmnet-test bmnet-remote bmnet-remote-test netprobe netprobe-test bmload test-bmload bmload-test bmb-media bmb-blobs-test bmb bmb-audit bmb-audit-all bmb-sim-m1 bmb-sim-m2 ehsim ehsim-test m3blob m3sim m3hw m3hw-audit m5blob m5sim m5sim-test m5hw m5hw-audit
+.PHONY: all qwen35-efi iso usb-img media boot verify test-net clean fuzz fuzz-replay nvprobe nvprobe-audit bmnet bmnet-test bmnet-remote bmnet-remote-test remote-tls remote-tls-clean netprobe netprobe-test bmload test-bmload bmload-test bmb-media bmb-blobs-test bmb bmb-audit bmb-audit-all bmb-sim-m1 bmb-sim-m2 ehsim ehsim-test m3blob m3sim m3hw m3hw-audit m5blob m5sim m5sim-test m5hw m5hw-audit
 
 all: build/BOOTX64.EFI build/libgpu.so
 
@@ -660,3 +660,50 @@ m5hw-audit: m5blob $(M5SIM_SYNTH)
 	$(MAKE) $(M5HW_AUDIT_EFI) $(call M5HW_BMB_ARGS,$(M5HW_AUDIT_TAG))
 	python3 tests/bmb_audit.py 9 $(M5HW_AUDIT_EFI) --engine $(M5HW_AUDIT_LOAD) --serve-s $(M5HW_SERVE_S) \
 		--blob $(M5B)/m5_blob.bin $(M5B)/m5_blob.elf bm_qwen35_entry
+
+# Remote TLS client blob (mbedTLS 3.6.8 LTS, Apache-2.0, freestanding x86-64 GCC)
+MBEDTLS_VER := 3.6.8
+MBEDTLS_SHA256 := bc54b818e87f49c0b3281dd85d24adaede0e63b4e822e3fbd49c005a38b9595b
+MBEDTLS_URL := https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-$(MBEDTLS_VER)/mbedtls-$(MBEDTLS_VER).tar.bz2
+REMOTE_TLS_DIR := build/remote-tls
+MBEDTLS_TARBALL := $(REMOTE_TLS_DIR)/mbedtls-$(MBEDTLS_VER).tar.bz2
+MBEDTLS_SRC ?= $(REMOTE_TLS_DIR)/mbedtls-$(MBEDTLS_VER)
+REMOTE_TLS_CC ?= gcc
+REMOTE_TLS_CFLAGS := -ffreestanding -fno-builtin -fno-stack-protector -fPIC -mno-sse -mno-red-zone -O2 \
+	-ffunction-sections -fdata-sections -fno-asynchronous-unwind-tables -fno-unwind-tables -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 \
+	-DMBEDTLS_CONFIG_FILE='"tls/mbedtls_config.h"' \
+	-I. -Itls -I$(MBEDTLS_SRC)/include -I$(MBEDTLS_SRC)/library
+REMOTE_TLS_LDFLAGS := -nostdlib -static -Wl,--emit-relocs -Wl,--gc-sections \
+	-Wl,-e,tls_client_run -Wl,-z,noexecstack -Wl,-z,max-page-size=4096
+
+$(MBEDTLS_TARBALL):
+	mkdir -p $(REMOTE_TLS_DIR)
+	curl -fsSL -o $@.tmp $(MBEDTLS_URL)
+	printf '%s  %s\n' '$(MBEDTLS_SHA256)' '$@.tmp' | sha256sum -c -
+	mv -f $@.tmp $@
+
+$(MBEDTLS_SRC)/.unpacked: $(MBEDTLS_TARBALL)
+	tar -xjf $(MBEDTLS_TARBALL) -C $(REMOTE_TLS_DIR)
+	touch $@
+
+$(REMOTE_TLS_DIR)/mbedtls.elf: $(MBEDTLS_SRC)/.unpacked remote_tls.h remote_tls_support.c tls/mbedtls_config.h tls/remote_tls.c tls/remote_tls_ca.c tls/remote_tls_ca.h
+	mkdir -p $(REMOTE_TLS_DIR)/obj
+	@set -e; \
+	objs=""; \
+	for src in $(MBEDTLS_SRC)/library/*.c remote_tls_support.c tls/remote_tls_ca.c tls/remote_tls.c; do \
+		base=$$(basename "$$src" .c); \
+		obj="$(REMOTE_TLS_DIR)/obj/$$base.o"; \
+		if [ ! -f "$$obj" ] || [ "$$src" -nt "$$obj" ] || [ tls/mbedtls_config.h -nt "$$obj" ] || [ remote_tls.h -nt "$$obj" ]; then \
+			$(REMOTE_TLS_CC) $(REMOTE_TLS_CFLAGS) -c "$$src" -o "$$obj"; \
+		fi; \
+		objs="$$objs $$obj"; \
+	done; \
+	$(REMOTE_TLS_CC) $(REMOTE_TLS_LDFLAGS) -o $@ $$objs
+
+$(REMOTE_TLS_DIR)/mbedtls.bin: $(REMOTE_TLS_DIR)/mbedtls.elf tls/tls_blob.py
+	python3 tls/tls_blob.py $< $@
+
+remote-tls: $(REMOTE_TLS_DIR)/mbedtls.bin
+
+remote-tls-clean:
+	rm -rf $(REMOTE_TLS_DIR)/obj $(REMOTE_TLS_DIR)/mbedtls.elf $(REMOTE_TLS_DIR)/mbedtls.bin
