@@ -79,8 +79,8 @@ db 'document.getElementById("ukset").onclick=async()=>{const u=document.getEleme
 db 'async function send(){const t=inp.value.trim();if(!t||busy)return;busy=true;go.disabled=true;inp.value="";',10
 db 'msgs.push({role:"user",content:t});addMsg("user","YOU",t);',10
 db 'const ui=addMsg("asst",modelName,"");const t0=performance.now();let acc="",toks=0;',10
-db 'try{const isAnthropic=document.getElementById("uprot").value==="anthropic";',10
-db 'if(isAnthropic){const res=await fetch("/v1/chat/completions",{method:"POST",headers:{"Content-Type":"application/json","Authorization":"Bearer "+document.getElementById("token").value},body:JSON.stringify({model:modelName,messages:msgs,max_tokens:parseInt(mt.value,10),stream:false})});',10
+db 'try{const isAnthropic=document.getElementById("uprot").value==="anthropic";let res;',
+db 'if(isAnthropic){res=await fetch("/v1/chat/completions",{method:"POST",headers:{"Content-Type":"application/json","Authorization":"Bearer "+document.getElementById("token").value},body:JSON.stringify({model:modelName,messages:msgs,max_tokens:parseInt(mt.value,10),stream:false})});',
 db 'if(!res.ok)throw Error(res.status===401?"Check the boot token from /net":"HTTP "+res.status);',10
 db 'const o=await res.json();const blocks=o.content||[];let txt="";for(const b of blocks){if(b.type==="text"&&b.text)txt+=b.text;}',10
 db 'acc=txt;ui.b.textContent=acc;log.scrollTop=log.scrollHeight;',10
