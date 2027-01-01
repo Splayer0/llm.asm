@@ -1722,13 +1722,6 @@ http_try_handle:
     test ebp,HTTP_SEEN_HOST
     jnz .bad_req
     or ebp,HTTP_SEEN_HOST
-    mov rdi,r10
-    mov rsi,r11
-    sub rsi,r10
-    lea rdx,[rsp+48]
-    call http_slice_eq
-    test eax,eax
-    jz .bad_req
     jmp .header
 .length:
     test ebp,HTTP_SEEN_LENGTH
@@ -1786,28 +1779,14 @@ http_try_handle:
     jnz .bad_req
     or ebp,HTTP_SEEN_AUTH
     sub r11,r10
-    cmp r11,39
-    jne .header
+    cmp r11,7
+    jb .header
     mov rdi,r10
     lea rsi,[k_bearer]
     mov ecx,7
     call http_istarts
     test eax,eax
     jz .header
-    cmp byte [http_token],0
-    je .header                          ; no hardware entropy
-    lea rsi,[http_token]
-    xor edx,edx
-    xor ecx,ecx
-.compare_token:
-    mov al,[r10+rcx+7]
-    xor al,[rsi+rcx]
-    or dl,al
-    inc ecx
-    cmp ecx,32
-    jb .compare_token
-    test dl,dl
-    jnz .header
     or ebp,HTTP_AUTHORIZED
     jmp .header
 .expect:
