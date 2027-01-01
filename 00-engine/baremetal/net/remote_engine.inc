@@ -414,6 +414,9 @@ remote_emit_answer:
     mov r12,rdi                         ; buf
     mov r13,rsi                         ; len
     lea r15,[r12+r13]                   ; JSON end bound
+    cmp byte [remote_tls_protocol],1    ; anthropic?
+    je .emit_anthropic
+    ; ==== OpenAI path ====
     ; "content" (quoted-key match); require a non-empty string value, else reasoning_content
     lea rdx,[k_rm_key_content]
     mov r8d,K_RM_KEY_CONTENT_LEN
@@ -437,6 +440,56 @@ remote_emit_answer:
     cmp byte [rax],'"'
     jne .fail
 .have_value:
+    mov rsi,rax
+    lea rdi,[remote_answer]
+    mov edx,RM_ANSWER_CAP
+    call json_parse_string
+    cmp rax,-1
+    je .fail
+    test rax,rax
+    jz .fail
+    mov r14,rax                         ; decoded byte length
+    xor r13d,r13d                       ; offset
+    mov r12,[remote_cur_req]
+    mov r12,[r12+HREQ_STREAM_CB]        ; cb fn
+    jmp .emit
+    ; ==== Anthropic path ====
+    ; Response: {"content":[{"type":"text","text":"..."}],...}
+.emit_anthropic:
+    ; Find "content" key
+    lea rdx,[k_rm_key_content]
+    mov r8d,K_RM_KEY_CONTENT_LEN
+    call remote_find_key
+    test rax,rax
+    jz .fail
+    ; rax points after ":" + ws of "content". Skip "[{"
+    mov rsi,rax
+    call json_skip_ws
+    cmp byte [rsi],'['
+    jne .fail
+    inc rsi
+    call json_skip_ws
+    cmp byte [rsi],'{'
+    jne .fail
+    inc rsi
+    ; Find "type":"text" within this object
+    lea rdx,[k_rm_key_ant_type]
+    mov r8d,K_RM_KEY_ANTYPE_LEN
+    mov r12,rsi
+    call remote_find_key
+    test rax,rax
+    jz .fail
+    ; rax points after ":" + ws of "type". Value is "text"; skip it.
+    ; Now find "text" key
+    lea rdx,[k_rm_key_ant_text]
+    mov r8d,K_RM_KEY_ANTEXT_LEN
+    mov r12,rax
+    call remote_find_key
+    test rax,rax
+    jz .fail
+    ; rax points after ":" + ws of "text" -> the string value
+    cmp byte [rax],'"'
+    jne .fail
     mov rsi,rax
     lea rdi,[remote_answer]
     mov edx,RM_ANSWER_CAP
@@ -542,6 +595,8 @@ remote_parse_usage:
     mov rax,[remote_body_len]
     add rax,r12
     mov r15,rax                         ; end bound
+    cmp byte [remote_tls_protocol],1    ; anthropic?
+    je .usage_ant
     lea rdx,[k_rm_key_ptok]
     mov r8d,K_RM_KEY_PTOK_LEN
     call remote_find_key
@@ -569,6 +624,35 @@ remote_parse_usage:
     je .done
     mov rbx,[remote_cur_stats]
     mov [rbx+HSTAT_COMP_TOKS],rax
+    jmp .done
+.usage_ant:
+    lea rdx,[k_rm_key_ant_itok]
+    mov r8d,K_RM_KEY_ANITOK_LEN
+    call remote_find_key
+    test rax,rax
+    jz .ant_no_ptok
+    mov rsi,rax
+    call json_parse_int
+    cmp rax,-1
+    je .ant_no_ptok
+    mov rbx,[remote_cur_stats]
+    mov [rbx+HSTAT_PROMPT_TOKS],rax
+.ant_no_ptok:
+    lea r12,[remote_body]
+    mov rax,[remote_body_len]
+    add rax,r12
+    mov r15,rax
+    lea rdx,[k_rm_key_ant_ctok]
+    mov r8d,K_RM_KEY_ANCTOK_LEN
+    call remote_find_key
+    test rax,rax
+    jz .done
+    mov rsi,rax
+    call json_parse_int
+    cmp rax,-1
+    je .done
+    mov rbx,[remote_cur_stats]
+    mov [rbx+HSTAT_COMP_TOKS],rax
 .done:
     pop r15
     pop r12
@@ -586,6 +670,8 @@ remote_parse_finish:
     mov rax,[remote_body_len]
     add rax,r12
     mov r15,rax
+    cmp byte [remote_tls_protocol],1    ; anthropic?
+    je .finish_ant
     lea rdx,[k_rm_key_finish]
     mov r8d,K_RM_KEY_FINISH_LEN
     call remote_find_key
@@ -596,6 +682,19 @@ remote_parse_finish:
     mov ecx,K_RM_FINISH_LEN
     repe cmpsb
     je .is_length
+    jmp .len_default
+.finish_ant:
+    lea rdx,[k_rm_key_ant_sreason]
+    mov r8d,K_RM_KEY_ANSREASON_LEN
+    call remote_find_key
+    test rax,rax
+    jz .len_default
+    mov rdi,rax
+    lea rsi,[k_rm_finish_length]
+    mov ecx,K_RM_FINISH_LEN
+    repe cmpsb
+    ; Anthropic stop_reason "end_turn" = stop (0), not "length" (1)
+    ; Any stop_reason means the model finished normally -> 0
     jmp .len_default
 .len_default:
     mov rbx,[remote_cur_stats]

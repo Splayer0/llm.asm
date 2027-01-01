@@ -25,6 +25,10 @@ remote_tls_upstream_key: resb 4096       ; upstream key entered at runtime, RAM-
 remote_tls_upstream_ip:     resd 1       ; runtime provider IP (NBO), 0 = use build-time
 remote_tls_upstream_host:   resb 256     ; runtime provider hostname
 remote_tls_upstream_host_len: resq 1     ; length of runtime hostname
+; Runtime protocol selection (entered via POST /v1/upstream, RAM-only).
+; 0 = OpenAI-compatible (/v1/chat/completions, Authorization: Bearer)
+; 1 = Anthropic (/v1/messages, x-api-key, anthropic-version)
+remote_tls_protocol:    resb 1           ; 0=openai, 1=anthropic
 remote_tls_buf:      resb 16384           ; decrypted chunk bounce
 reserve_align 16
 %endif

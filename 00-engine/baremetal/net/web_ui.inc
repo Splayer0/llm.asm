@@ -47,6 +47,7 @@ db '<span class="sub">Pure x86-64 NASM TCP/IP + SM86 SASS</span>',10
 db '<label class="hw">Boot token (/net) <input type="password" id="token" autocomplete="off" size="32"></label>',10
 %ifdef BMNET_REMOTE_TLS
 db '<label class="hw">Upstream key <input type="password" id="ukey" autocomplete="off" size="32" placeholder="paste once per boot"></label>',10
+db '<select id="uprot"><option value="openai">OpenAI</option><option value="anthropic">Anthropic</option></select>',10
 %endif
 db '</header>',10
 db '<main id="log"><div class="msg asst"><div class="role">LLM.ASM :: RING-0 OS</div>',10
@@ -73,20 +74,26 @@ db 'const log=document.getElementById("log"),inp=document.getElementById("in"),g
 db 'let msgs=[],busy=false,modelName="llm.asm";',10
 db 'function addMsg(cls,lbl,txt){const d=document.createElement("div");d.className="msg "+cls;const r=document.createElement("div");r.className="role";r.textContent=lbl;const b=document.createElement("div");b.textContent=txt;d.append(r,b);log.append(d);log.scrollTop=log.scrollHeight;return {d,b};}',10
 %ifdef BMNET_REMOTE_TLS
-db 'document.getElementById("ukset").onclick=async()=>{const u=document.getElementById("ukey").value.trim();if(!u)return;const r=await fetch("/v1/upstream",{method:"POST",headers:{"Content-Type":"application/json","Authorization":"Bearer "+document.getElementById("token").value},body:JSON.stringify({key:u})});alert(r.ok?"Upstream key stored (RAM only)":"Key store failed: HTTP "+r.status);};',10
+db 'document.getElementById("ukset").onclick=async()=>{const u=document.getElementById("ukey").value.trim();if(!u)return;const p=document.getElementById("uprot").value;const r=await fetch("/v1/upstream",{method:"POST",headers:{"Content-Type":"application/json","Authorization":"Bearer "+document.getElementById("token").value},body:JSON.stringify({key:u,protocol:p})});alert(r.ok?"Upstream key stored (RAM only)":"Key store failed: HTTP "+r.status);};',10
 %endif
 db 'async function send(){const t=inp.value.trim();if(!t||busy)return;busy=true;go.disabled=true;inp.value="";',10
 db 'msgs.push({role:"user",content:t});addMsg("user","YOU",t);',10
 db 'const ui=addMsg("asst",modelName,"");const t0=performance.now();let acc="",toks=0;',10
-db 'try{const res=await fetch("/v1/chat/completions",{method:"POST",headers:{"Content-Type":"application/json","Authorization":"Bearer "+document.getElementById("token").value},',10
-db 'body:JSON.stringify({model:modelName,messages:msgs,max_tokens:parseInt(mt.value,10),stream:true})});',10
+db 'try{const isAnthropic=document.getElementById("uprot").value==="anthropic";',10
+db 'if(isAnthropic){const res=await fetch("/v1/chat/completions",{method:"POST",headers:{"Content-Type":"application/json","Authorization":"Bearer "+document.getElementById("token").value},body:JSON.stringify({model:modelName,messages:msgs,max_tokens:parseInt(mt.value,10),stream:false})});',10
+db 'if(!res.ok)throw Error(res.status===401?"Check the boot token from /net":"HTTP "+res.status);',10
+db 'const o=await res.json();const blocks=o.content||[];let txt="";for(const b of blocks){if(b.type==="text"&&b.text)txt+=b.text;}',10
+db 'acc=txt;ui.b.textContent=acc;log.scrollTop=log.scrollHeight;',10
+db 'msgs.push({role:"assistant",content:acc});const dt=(performance.now()-t0)/1000;',10
+db 'const m=document.createElement("div");m.className="meta";m.textContent=`[${acc.length} chars | ${dt>0?(acc.length/dt).toFixed(1):"0"} c/s]`;ui.d.append(m);',10
+db '}else{',10
 db 'if(!res.ok)throw Error(res.status===401?"Check the boot token from /net":"HTTP "+res.status);',10
 db 'const rd=res.body.getReader(),dec=new TextDecoder();let buf="";',10
 db 'while(true){const{value,done}=await rd.read();if(done)break;buf+=dec.decode(value,{stream:true});',10
 db 'let nl;while((nl=buf.indexOf("\n"))>=0){const ln=buf.slice(0,nl).trim();buf=buf.slice(nl+1);',10
 db 'if(!ln.startsWith("data:"))continue;const p=ln.slice(5).trim();if(p==="[DONE]")break;',10
 db 'try{const o=JSON.parse(p);const c=o.choices&&o.choices[0]&&o.choices[0].delta&&o.choices[0].delta.content;',10
-db 'if(c){acc+=c;toks++;ui.b.textContent=acc;log.scrollTop=log.scrollHeight;}}catch(_){}}}',10
+db 'if(c){acc+=c;toks++;ui.b.textContent=acc;log.scrollTop=log.scrollHeight;}}catch(_){}}}}',10
 db 'msgs.push({role:"assistant",content:acc});const dt=(performance.now()-t0)/1000;',10
 db 'const m=document.createElement("div");m.className="meta";m.textContent=`[${toks} chunks | ${dt>0?(toks/dt).toFixed(1):"0"} tok/s]`;ui.d.append(m);',10
 db '}catch(e){ui.b.textContent="Error: "+e.message;}finally{busy=false;go.disabled=false;inp.focus();}}',10

@@ -608,24 +608,24 @@ remote_tls_store_config:
     cmp rbx,r14
     jae .host_none
     cmp byte [rbx],'"'
-    jne .host_next
+    jne .proto_next
     lea rsi,[rbx+1]
     cmp rsi,r14
     jae .host_none
     lea rdi,[rsi]
     add rdi,4                            ; after "host"
     cmp rdi,r14
-    ja .host_next
+    ja .proto_next
     cmp byte [rsi],'h'
-    jne .host_next
+    jne .proto_next
     cmp byte [rsi+1],'o'
-    jne .host_next
+    jne .proto_next
     cmp byte [rsi+2],'s'
-    jne .host_next
+    jne .proto_next
     cmp byte [rsi+3],'t'
-    jne .host_next
+    jne .proto_next
     cmp byte [rdi],'"'
-    jne .host_next
+    jne .proto_next
     mov rsi,rdi
     inc rsi                              ; past closing quote of "host"
 .host_val:
@@ -675,11 +675,93 @@ remote_tls_store_config:
     mov byte [rdi],0
     mov [remote_tls_upstream_host_len],ecx
 .host_none:
+    ; ---- scan for "protocol" ----
+    mov rbx,r12
+.proto_scan:
+    cmp rbx,r14
+    jae .proto_none
+    cmp byte [rbx],'"'
+    jne .proto_next
+    lea rsi,[rbx+1]
+    cmp rsi,r14
+    jae .proto_none
+    lea rdi,[rsi]
+    add rdi,9                            ; after "protocol"
+    cmp rdi,r14
+    ja .proto_next
+    cmp byte [rsi],'p'
+    jne .proto_next
+    cmp byte [rsi+1],'r'
+    jne .proto_next
+    cmp byte [rsi+2],'o'
+    jne .proto_next
+    cmp byte [rsi+3],'t'
+    jne .proto_next
+    cmp byte [rsi+4],'o'
+    jne .proto_next
+    cmp byte [rsi+5],'c'
+    jne .proto_next
+    cmp byte [rsi+6],'o'
+    jne .proto_next
+    cmp byte [rsi+7],'l'
+    jne .proto_next
+    cmp byte [rdi],'"'
+    jne .proto_next
+    mov rsi,rdi
+    inc rsi                              ; past closing quote of "protocol"
+.proto_val:
+    cmp rsi,r14
+    jae .proto_none
+    cmp byte [rsi],':'
+    je .proto_colon
+    inc rsi
+    jmp .proto_val
+.proto_colon:
+    inc rsi
+.proto_ws:
+    cmp rsi,r14
+    jae .proto_none
+    cmp byte [rsi],' '
+    je .proto_ws_i
+    cmp byte [rsi],9
+    je .proto_ws_i
+    cmp byte [rsi],10
+    je .proto_ws_i
+    cmp byte [rsi],13
+    je .proto_ws_i
+    jmp .proto_q
+.proto_ws_i:
+    inc rsi
+    jmp .proto_ws
+.proto_q:
+    cmp byte [rsi],'"'
+    jne .proto_none
+    inc rsi                              ; value start
+    ; compare with "anthropic"
+    mov rdi,rsi
+    mov rcx,11                           ; length of "anthropic"
+    lea rsi,[k_ant_str]
+    repe cmpsb
+    je .proto_is_ant
+    ; compare with "openai"
+    mov rdi,rsi
+    mov rcx,6                            ; length of "openai"
+    lea rsi,[k_openai_str]
+    repe cmpsb
+    je .proto_is_oai
+    jmp .proto_none
+.proto_is_ant:
+    mov byte [remote_tls_protocol],1     ; anthropic
+    jmp .proto_done
+.proto_is_oai:
+    mov byte [remote_tls_protocol],0     ; openai
+.proto_done:
+.proto_none:
     mov eax,1
     jmp .cfg_done
-.host_next:
+.proto_next:
     inc rbx
-    jmp .host_scan
+    jmp .proto_scan
 .ip_next:
     inc rbx
     jmp .ip_scan
@@ -722,9 +804,11 @@ remote_post_tls:
     ; ---- build the HTTPS request in remote_tx ----
     lea rdi,[remote_tx]
     lea r14,[rdi+RM_TX_CAP-1]
+    cmp byte [remote_tls_protocol],1          ; anthropic?
+    je .head_ant
+    ; ---- OpenAI path ----
     cmp qword [remote_tls_upstream_host_len],0
-    jz .head_static
-    ; dynamic host: prefix + runtime host + postfix + key
+    jz .head_ant_oai_static
     lea rsi,[k_rm_head_tls_pre]
     call http_buf_puts
     lea rsi,[remote_tls_upstream_host]
@@ -732,13 +816,42 @@ remote_post_tls:
     call http_buf_putn
     lea rsi,[k_rm_head_tls_post]
     call http_buf_puts
-    jmp .head_done
-.head_static:
+    jmp .head_ant_oai_done
+.head_ant_oai_static:
     lea rsi,[k_rm_head_tls]
-    call http_buf_puts                  ; "POST ... Bearer "
-.head_done:
+    call http_buf_puts
+.head_ant_oai_done:
     lea rsi,[remote_tls_upstream_key]
-    call http_buf_puts                  ; the RAM-only upstream key
+    call http_buf_puts
+    jmp .head_tail
+    ; ---- Anthropic path ----
+.head_ant:
+    cmp qword [remote_tls_upstream_host_len],0
+    jz .head_ant_static
+    lea rsi,[k_rm_head_tls_ant_pre]
+    call http_buf_puts
+    lea rsi,[remote_tls_upstream_host]
+    mov rdx,[remote_tls_upstream_host_len]
+    call http_buf_putn
+    lea rsi,[k_rm_head_tls_ant_mid]
+    call http_buf_puts
+    lea rsi,[remote_tls_upstream_key]
+    call http_buf_puts
+    lea rsi,[k_rm_head_tls_ant_ver]
+    call http_buf_puts
+    jmp .head_tail
+.head_ant_static:
+    lea rsi,[k_rm_head_tls_ant_pre]
+    call http_buf_puts
+    lea rsi,[REMOTE_TLS_HOST]
+    call http_buf_puts
+    lea rsi,[k_rm_head_tls_ant_mid]
+    call http_buf_puts
+    lea rsi,[remote_tls_upstream_key]
+    call http_buf_puts
+    lea rsi,[k_rm_head_tls_ant_ver]
+    call http_buf_puts
+.head_tail:
     lea rsi,[k_rm_tail_tls]
     call http_buf_puts
     mov rax,r13

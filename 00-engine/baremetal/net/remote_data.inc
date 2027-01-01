@@ -35,6 +35,20 @@ k_rm_key_ctok:      db '"completion_tokens"',0
 K_RM_KEY_CTOK_LEN equ $-k_rm_key_ctok-1
 k_rm_key_finish:    db '"finish_reason"',0
 K_RM_KEY_FINISH_LEN equ $-k_rm_key_finish-1
+; Anthropic response keys
+k_rm_key_ant_itok:   db '"input_tokens"',0
+K_RM_KEY_ANITOK_LEN equ $-k_rm_key_ant_itok-1
+k_rm_key_ant_ctok:   db '"output_tokens"',0
+K_RM_KEY_ANCTOK_LEN equ $-k_rm_key_ant_ctok-1
+k_rm_key_ant_sreason: db '"stop_reason"',0
+K_RM_KEY_ANSREASON_LEN equ $-k_rm_key_ant_sreason-1
+k_rm_key_ant_text:   db '"text"',0
+K_RM_KEY_ANTEXT_LEN equ $-k_rm_key_ant_text-1
+k_rm_key_ant_type:   db '"type":"text"',0
+K_RM_KEY_ANTYPE_LEN equ $-k_rm_key_ant_type-1
+; Protocol comparison strings (no quotes, raw value)
+k_ant_str:    db 'anthropic',0
+k_openai_str: db 'openai',0
 k_rm_finish_length: db '"length"',0
 K_RM_FINISH_LEN equ $-k_rm_finish_length-1
 
@@ -55,6 +69,9 @@ REMOTE_TLS_HOST_LEN equ $-REMOTE_TLS_HOST-1
 k_rm_head_tls:      db 'POST /v1/chat/completions HTTP/1.1',13,10,'Host: muxrouter.arthurus36.cloud',13,10,'Authorization: Bearer ',0
 k_rm_head_tls_pre:  db 'POST /v1/chat/completions HTTP/1.1',13,10,'Host: ',0
 k_rm_head_tls_post: db 13,10,'Authorization: Bearer ',0
+k_rm_head_tls_ant_pre: db 'POST /v1/messages HTTP/1.1',13,10,'Host: ',0
+k_rm_head_tls_ant_mid: db 13,10,'x-api-key: ',0
+k_rm_head_tls_ant_ver: db 13,10,'anthropic-version: 2023-06-01',0
 k_rm_tail_tls:      db 13,10,'Content-Type: application/json',13,10,'Connection: close',13,10,'Content-Length: ',0
 k_rm_head_end_tls:  db 13,10,13,10,0
 k_rm_err_tls:       db '[error: upstream endpoint unavailable or certificate invalid]',0
