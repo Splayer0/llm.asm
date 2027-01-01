@@ -87,6 +87,7 @@ efi_call:
 %include "net/remote_engine.inc"
 %ifdef BMNET_REMOTE_TLS
 %include "net/remote_tls_inc.inc"
+%include "net/chat_tui.inc"
 %endif
 %endif
 
@@ -151,7 +152,7 @@ entry:
     call watchdog
     jmp $                               ; QEMU-only: the watchdog must reset
 %endif
-    call serve
+    call chat_tui_main
     call net_snp_shutdown
     jmp .reset
 .hold:

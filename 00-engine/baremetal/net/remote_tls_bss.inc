@@ -30,5 +30,17 @@ remote_tls_upstream_host_len: resq 1     ; length of runtime hostname
 ; 1 = Anthropic (/v1/messages, x-api-key, anthropic-version)
 remote_tls_protocol:    resb 1           ; 0=openai, 1=anthropic
 remote_tls_buf:      resb 16384           ; decrypted chunk bounce
+key_buf:             resb 8               ; ConIn->ReadKey key buffer
+; In-guest chat TUI state (Phase 4)
+chat_inbuf:          resb 256             ; input line buffer
+chat_inlen:          resq 1               ; bytes in input buffer
+chat_msg_count:      resq 1               ; number of stored messages
+chat_scroll:         resq 1               ; scroll offset (0 = newest message)
+chat_provider:       resb 64             ; provider name for header
+chat_provider_len:   resq 1               ; length of provider name
+chat_msg_role:       resb 32              ; per-message role (0=user, 1=assistant)
+chat_msg_off:        resd 32              ; offset into chat_msg_text for each message
+chat_msg_len:        resd 32              ; length of each message text
+chat_msg_text:       resb 4096            ; message text storage (concatenated)
 reserve_align 16
 %endif
