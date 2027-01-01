@@ -18,6 +18,13 @@ remote_tls_loaded:   resb 1              ; 1 after remote_tls_blob_load ran
 ; tls_client_platform_t: 4 pointers + 1 void* = 40 bytes
 remote_tls_plat:     resb 40
 remote_tls_upstream_key: resb 4096       ; upstream key entered at runtime, RAM-only
+; Runtime provider config (entered via POST /v1/upstream, RAM-only).
+; When remote_tls_upstream_ip is non-zero, it overrides REMOTE_TLS_SRV_IP;
+; when remote_tls_upstream_host_len is non-zero, it overrides REMOTE_TLS_HOST
+; for SNI and the HTTP Host header.
+remote_tls_upstream_ip:     resd 1       ; runtime provider IP (NBO), 0 = use build-time
+remote_tls_upstream_host:   resb 256     ; runtime provider hostname
+remote_tls_upstream_host_len: resq 1     ; length of runtime hostname
 remote_tls_buf:      resb 16384           ; decrypted chunk bounce
 reserve_align 16
 %endif

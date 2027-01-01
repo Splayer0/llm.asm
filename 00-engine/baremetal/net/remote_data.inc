@@ -53,6 +53,8 @@ REMOTE_TLS_HOST_LEN equ $-REMOTE_TLS_HOST-1
 %define REMOTE_TLS_SRV_PORT 443
 %endif
 k_rm_head_tls:      db 'POST /v1/chat/completions HTTP/1.1',13,10,'Host: muxrouter.arthurus36.cloud',13,10,'Authorization: Bearer ',0
+k_rm_head_tls_pre:  db 'POST /v1/chat/completions HTTP/1.1',13,10,'Host: ',0
+k_rm_head_tls_post: db 13,10,'Authorization: Bearer ',0
 k_rm_tail_tls:      db 13,10,'Content-Type: application/json',13,10,'Connection: close',13,10,'Content-Length: ',0
 k_rm_head_end_tls:  db 13,10,13,10,0
 k_rm_err_tls:       db '[error: upstream endpoint unavailable or certificate invalid]',0

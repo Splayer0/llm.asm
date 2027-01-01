@@ -1983,7 +1983,11 @@ http_try_handle:
     mov rdi,r12
     add rdi,[rsp+40]                    ; body_ptr
     mov esi,[rsp+32]                    ; body_len
-    call remote_tls_store_key
+    call remote_tls_store_config        ; parse ip/host (does not zero body)
+    mov rdi,r12
+    add rdi,[rsp+40]                    ; body_ptr (re-set, clobbered by config)
+    mov esi,[rsp+32]                    ; body_len (re-set)
+    call remote_tls_store_key           ; parse key (zeros body)
     test eax,eax
     jz .bad_req
     mov rdi,rbx

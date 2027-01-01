@@ -499,6 +499,199 @@ remote_tls_store_key:
 
 
 ; ============================================================================
+; remote_tls_store_config(rdi = body ptr, esi = body len) -> eax = 1 always
+; Scans JSON body for optional "ip" and "host" fields:
+;   {"ip":"104.21.43.151","host":"example.com"}
+; Stores IP (LE-packed dword) in remote_tls_upstream_ip (0 = use build-time),
+; host string in remote_tls_upstream_host + length in remote_tls_upstream_host_len.
+; Does NOT zero the body (caller may still need it).
+; ============================================================================
+remote_tls_store_config:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    mov r12,rdi                          ; body ptr
+    mov r13d,esi                         ; body len
+    test r13d,r13d
+    jz .cfg_done
+    lea r14,[r12+r13]                    ; body end
+
+    ; ---- scan for "ip" ----
+    mov rbx,r12
+.ip_scan:
+    cmp rbx,r14
+    jae .ip_none
+    cmp byte [rbx],'"'
+    jne .ip_next
+    lea rsi,[rbx+1]
+    cmp rsi,r14
+    jae .ip_none
+    lea rdi,[rsi]
+    add rdi,2                            ; after "ip"
+    cmp rdi,r14
+    ja .ip_next
+    cmp byte [rsi],'i'
+    jne .ip_next
+    cmp byte [rsi+1],'p'
+    jne .ip_next
+    cmp byte [rdi],'"'
+    jne .ip_next
+    mov rsi,rdi
+    inc rsi                              ; past closing quote of "ip"
+.ip_val:
+    cmp rsi,r14
+    jae .ip_none
+    cmp byte [rsi],':'
+    je .ip_colon
+    inc rsi
+    jmp .ip_val
+.ip_colon:
+    inc rsi
+.ip_ws:
+    cmp rsi,r14
+    jae .ip_none
+    cmp byte [rsi],' '
+    je .ip_ws_i
+    cmp byte [rsi],9
+    je .ip_ws_i
+    cmp byte [rsi],10
+    je .ip_ws_i
+    cmp byte [rsi],13
+    je .ip_ws_i
+    jmp .ip_q
+.ip_ws_i:
+    inc rsi
+    jmp .ip_ws
+.ip_q:
+    cmp byte [rsi],'"'
+    jne .ip_none
+    inc rsi                              ; value start
+    xor eax,eax                          ; result accumulator (LE-packed: first octet = LSB)
+    mov ecx,4                            ; 4 octets expected
+.ip_octet:
+    xor edx,edx                          ; octet value
+.ip_digit:
+    cmp rsi,r14
+    jae .ip_octet_done
+    movzx eax,byte [rsi]
+    cmp al,'0'
+    jb .ip_octet_done
+    cmp al,'9'
+    ja .ip_octet_done
+    imul edx,edx,10
+    sub eax,'0'
+    add edx,eax
+    inc rsi
+    jmp .ip_digit
+.ip_octet_done:
+    shl eax,8
+    mov al,dl                            ; shift previous octets up, new octet in LSB
+    dec ecx
+    jz .ip_done_parse
+    cmp rsi,r14
+    jae .ip_done_parse
+    cmp byte [rsi],'.'
+    je .ip_next_octet
+    jmp .ip_done_parse
+.ip_next_octet:
+    inc rsi
+    jmp .ip_octet
+.ip_done_parse:
+    ; eax has IP in LE-packed format (first octet parsed = LSB)
+    mov [remote_tls_upstream_ip],eax
+.ip_none:
+    ; ---- scan for "host" ----
+    mov rbx,r12
+.host_scan:
+    cmp rbx,r14
+    jae .host_none
+    cmp byte [rbx],'"'
+    jne .host_next
+    lea rsi,[rbx+1]
+    cmp rsi,r14
+    jae .host_none
+    lea rdi,[rsi]
+    add rdi,4                            ; after "host"
+    cmp rdi,r14
+    ja .host_next
+    cmp byte [rsi],'h'
+    jne .host_next
+    cmp byte [rsi+1],'o'
+    jne .host_next
+    cmp byte [rsi+2],'s'
+    jne .host_next
+    cmp byte [rsi+3],'t'
+    jne .host_next
+    cmp byte [rdi],'"'
+    jne .host_next
+    mov rsi,rdi
+    inc rsi                              ; past closing quote of "host"
+.host_val:
+    cmp rsi,r14
+    jae .host_none
+    cmp byte [rsi],':'
+    je .host_colon
+    inc rsi
+    jmp .host_val
+.host_colon:
+    inc rsi
+.host_ws:
+    cmp rsi,r14
+    jae .host_none
+    cmp byte [rsi],' '
+    je .host_ws_i
+    cmp byte [rsi],9
+    je .host_ws_i
+    cmp byte [rsi],10
+    je .host_ws_i
+    cmp byte [rsi],13
+    je .host_ws_i
+    jmp .host_q2
+.host_ws_i:
+    inc rsi
+    jmp .host_ws
+.host_q2:
+    cmp byte [rsi],'"'
+    jne .host_none
+    inc rsi                              ; value start
+    lea rdi,[remote_tls_upstream_host]
+    xor ecx,ecx
+.host_copy:
+    cmp rsi,r14
+    jae .host_copy_done
+    cmp byte [rsi],'"'
+    je .host_copy_done
+    cmp ecx,255
+    jae .host_copy_done
+    mov al,[rsi]
+    mov [rdi],al
+    inc rdi
+    inc rsi
+    inc ecx
+    jmp .host_copy
+.host_copy_done:
+    mov byte [rdi],0
+    mov [remote_tls_upstream_host_len],ecx
+.host_none:
+    mov eax,1
+    jmp .cfg_done
+.host_next:
+    inc rbx
+    jmp .host_scan
+.ip_next:
+    inc rbx
+    jmp .ip_scan
+.cfg_done:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+; ============================================================================
 ; remote_post_tls(rdi = request JSON, esi = length) -> eax = 1 / 0
 ; Direct HTTPS to REMOTE_TLS_SRV_IP:REMOTE_TLS_SRV_PORT with SNI=REMOTE_TLS_HOST.
 ; Upstream bearer key from remote_tls_upstream_key (entered via /v1/upstream).
@@ -529,8 +722,21 @@ remote_post_tls:
     ; ---- build the HTTPS request in remote_tx ----
     lea rdi,[remote_tx]
     lea r14,[rdi+RM_TX_CAP-1]
+    cmp qword [remote_tls_upstream_host_len],0
+    jz .head_static
+    ; dynamic host: prefix + runtime host + postfix + key
+    lea rsi,[k_rm_head_tls_pre]
+    call http_buf_puts
+    lea rsi,[remote_tls_upstream_host]
+    mov rdx,[remote_tls_upstream_host_len]
+    call http_buf_putn
+    lea rsi,[k_rm_head_tls_post]
+    call http_buf_puts
+    jmp .head_done
+.head_static:
     lea rsi,[k_rm_head_tls]
     call http_buf_puts                  ; "POST ... Bearer "
+.head_done:
     lea rsi,[remote_tls_upstream_key]
     call http_buf_puts                  ; the RAM-only upstream key
     lea rsi,[k_rm_tail_tls]
@@ -550,7 +756,10 @@ remote_post_tls:
     add rax,RM_DEADLINE_MS
     mov [remote_tls_deadline],rax
     ; ---- connect TCP to upstream ----
-    mov edi,REMOTE_TLS_SRV_IP
+    mov edi,REMOTE_TLS_SRV_IP          ; default: build-time IP
+    cmp dword [remote_tls_upstream_ip],0
+    mov r15d,[remote_tls_upstream_ip]  ; override with runtime IP if set
+    cmovnz edi,r15d
     mov esi,REMOTE_TLS_SRV_PORT
     lea rax,[remote_tls_place]
     mov [tcpc_place],rax
@@ -570,7 +779,10 @@ remote_post_tls:
     ; ---- open TLS session over the connected socket ----
     mov rax,[remote_tls_api]
     mov rax,[rax+TLS_API_OPEN]
-    lea rdi,[REMOTE_TLS_HOST]
+    lea rdi,[REMOTE_TLS_HOST]          ; default: build-time SNI/Host
+    cmp qword [remote_tls_upstream_host_len],0
+    lea r15,[remote_tls_upstream_host] ; override with runtime host if set
+    cmovnz rdi,r15
     mov esi,REMOTE_TLS_SRV_PORT
     call rax
 %ifdef TLS_DBG
