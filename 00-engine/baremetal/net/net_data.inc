@@ -61,6 +61,7 @@ k_p_index:       db `/index.html`,0
 k_p_health:      db `/health`,0
 k_p_models:      db `/v1/models`,0
 k_p_chat:        db `/v1/chat/completions`,0
+k_p_upstream:    db `/v1/upstream`,0
 k_p_apps_pre:    db `/apps/`,0
 
 ; JSON keys
@@ -130,8 +131,13 @@ K_ERR_CT_LEN     equ ($ - k_err_ct)
 k_err_noeng:     db `{"error":{"message":"Inference engine not loaded","type":"server_error"}}`
 K_ERR_NOENG_LEN  equ ($ - k_err_noeng)
 
-k_health:        db '{"status":"ok"}'
-K_HEALTH_LEN equ $ - k_health
+k_health:        db '{"status":"ok"}',0
+K_HEALTH_LEN equ $-k_health-1
+
+%ifdef BMNET_REMOTE_TLS
+k_key_set:       db '{"status":"key_stored"}',0
+K_KEY_SET_LEN equ $-k_key_set-1
+%endif
 k_err_auth:      db '{"error":"Bearer token required"}'
 K_ERR_AUTH_LEN equ $ - k_err_auth
 

@@ -1963,6 +1963,40 @@ http_try_handle:
     test eax,eax
     jz .not_found
 
+%ifdef BMNET_REMOTE_TLS
+    ; POST /v1/upstream — store the upstream API key at runtime (RAM only)
+    mov rdi,[rsp+16]
+    mov esi,[rsp+24]
+    lea rdx,[k_p_upstream]
+    call http_slice_eq
+    test eax,eax
+    jz .not_upstream
+    mov rdi,rbx
+    test ebp,HTTP_AUTHORIZED
+    jz .unauthorized
+    test ebp,HTTP_SEEN_LENGTH
+    jz .bad_req
+    mov rax,[rsp+40]
+    add rax,[rsp+32]
+    cmp r13,rax
+    jb .upstream_wait
+    mov rdi,r12
+    add rdi,[rsp+40]                    ; body_ptr
+    mov esi,[rsp+32]                    ; body_len
+    call remote_tls_store_key
+    test eax,eax
+    jz .bad_req
+    mov rdi,rbx
+    lea rsi,[k_http_200]
+    lea rdx,[k_ct_json]
+    lea rcx,[k_key_set]
+    mov r8d,K_KEY_SET_LEN
+    call http_send_simple
+    jmp .finish_conn
+.upstream_wait:
+    jmp .wait
+.not_upstream:
+%endif
     ; POST /v1/chat/completions
     mov rdi,[rsp+16]
     mov esi,[rsp+24]

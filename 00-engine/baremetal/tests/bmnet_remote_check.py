@@ -9,6 +9,7 @@ NOT the remote engine's error sentinel.
 """
 import argparse
 import json
+import os
 import re
 import socket
 import sys
@@ -64,6 +65,15 @@ check("GET /health", st == 200 and json.loads(body) == {"status": "ok"}, f"{st} 
 
 st, body = call("GET", "/", timeout=30)
 check("GET / serves UI", st == 200 and "<textarea id=\"in\"" in body, f"{st} {len(body)} bytes")
+
+# TLS builds: enter the upstream key at runtime (RAM only in the guest)
+upstream_key_env = os.environ.get("UPSTREAM_KEY_ENV", "MUXROUTER_API_KEY")
+upstream_key = os.environ.get(upstream_key_env)
+if upstream_key:
+    st, body = call("POST", "/v1/upstream", {"key": upstream_key}, timeout=30)
+    check("POST /v1/upstream stores key", st == 200 and '"key_stored"' in body, f"{st} {body}")
+else:
+    print(f"SKIP POST /v1/upstream: env {upstream_key_env} not set")
 
 st, body = call(
     "POST",

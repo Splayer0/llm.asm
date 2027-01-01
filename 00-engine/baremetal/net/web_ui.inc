@@ -45,6 +45,9 @@ db '<span class="sub">Pure x86-64 NASM TCP/IP + Remote LAN Bridge</span>',10
 db '<span class="sub">Pure x86-64 NASM TCP/IP + SM86 SASS</span>',10
 %endif
 db '<label class="hw">Boot token (/net) <input type="password" id="token" autocomplete="off" size="32"></label>',10
+%ifdef BMNET_REMOTE_TLS
+db '<label class="hw">Upstream key <input type="password" id="ukey" autocomplete="off" size="32" placeholder="paste once per boot"></label>',10
+%endif
 db '</header>',10
 db '<main id="log"><div class="msg asst"><div class="role">LLM.ASM :: RING-0 OS</div>',10
 %ifdef BMNET_REMOTE
@@ -59,6 +62,9 @@ db '<textarea id="in" rows="1" placeholder="Ask bare-metal llm.asm (remote bridg
 db '<textarea id="in" rows="1" placeholder="Ask bare-metal llm.asm on RTX 3090... (Enter to send)"></textarea>',10
 %endif
 db '<select id="mt"><option value="256">256 tok</option><option value="512" selected>512 tok</option><option value="1024">1024 tok</option></select>',10
+%ifdef BMNET_REMOTE_TLS
+db '<button id="ukset" title="Store upstream key (RAM only)">Set key</button>',10
+%endif
 db '<button id="clr" title="Reset conversation">Clear</button>',10
 db '<button id="go" class="pri">Send</button>',10
 db '</div></footer>',10
@@ -66,6 +72,9 @@ db '<script>',10
 db 'const log=document.getElementById("log"),inp=document.getElementById("in"),go=document.getElementById("go"),clr=document.getElementById("clr"),mt=document.getElementById("mt");',10
 db 'let msgs=[],busy=false,modelName="llm.asm";',10
 db 'function addMsg(cls,lbl,txt){const d=document.createElement("div");d.className="msg "+cls;const r=document.createElement("div");r.className="role";r.textContent=lbl;const b=document.createElement("div");b.textContent=txt;d.append(r,b);log.append(d);log.scrollTop=log.scrollHeight;return {d,b};}',10
+%ifdef BMNET_REMOTE_TLS
+db 'document.getElementById("ukset").onclick=async()=>{const u=document.getElementById("ukey").value.trim();if(!u)return;const r=await fetch("/v1/upstream",{method:"POST",headers:{"Content-Type":"application/json","Authorization":"Bearer "+document.getElementById("token").value},body:JSON.stringify({key:u})});alert(r.ok?"Upstream key stored (RAM only)":"Key store failed: HTTP "+r.status);};',10
+%endif
 db 'async function send(){const t=inp.value.trim();if(!t||busy)return;busy=true;go.disabled=true;inp.value="";',10
 db 'msgs.push({role:"user",content:t});addMsg("user","YOU",t);',10
 db 'const ui=addMsg("asst",modelName,"");const t0=performance.now();let acc="",toks=0;',10

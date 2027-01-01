@@ -18,6 +18,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#define MBEDTLS_ALLOW_PRIVATE_ACCESS 1
 #include "mbedtls/build_info.h"
 #include "mbedtls/ctr_drbg.h"
 #include "mbedtls/entropy.h"
@@ -52,6 +53,20 @@ static int                   g_psa_ready  = 0;
 static struct tls_client_ctx g_ctx;
 static int                   g_last_err         = TLS_OK;
 static int                   g_last_mbedtls_err = 0;
+static int                   g_last_alert_level = -1;
+static int                   g_last_alert_desc  = -1;
+
+/* If rc is a fatal-alert error, snapshot the alert level/description bytes
+ * from the record that carried them (ssl->in_msg points at the 2-byte alert). */
+static void note_alert(const mbedtls_ssl_context *ssl, int rc)
+{
+    if (rc == MBEDTLS_ERR_SSL_FATAL_ALERT_MESSAGE &&
+        ssl->MBEDTLS_PRIVATE(in_msg) != NULL &&
+        ssl->MBEDTLS_PRIVATE(in_msglen) >= 2) {
+        g_last_alert_level = ssl->MBEDTLS_PRIVATE(in_msg)[0];
+        g_last_alert_desc  = ssl->MBEDTLS_PRIVATE(in_msg)[1];
+    }
+}
 
 static void set_error(int err, int mbed_err)
 {
@@ -145,6 +160,8 @@ tls_client_t *tls_client_open(const char *host, uint16_t port)
     mbedtls_ctr_drbg_init(&g_ctx.ctr_drbg);
     g_ctx.in_use = 1;
     g_ctx.port = port;
+    g_last_alert_level = -1;
+    g_last_alert_desc = -1;
 
     /* Seed CTR-DRBG strictly from hardware entropy (CPUID-verified RDSEED/RDRAND). */
     static const unsigned char pers[] = "llm.asm-remote-tls";
@@ -203,6 +220,7 @@ tls_client_t *tls_client_open(const char *host, uint16_t port)
         if (rc == MBEDTLS_ERR_SSL_WANT_READ || rc == MBEDTLS_ERR_SSL_WANT_WRITE) {
             continue;
         }
+        note_alert(&g_ctx.ssl, rc);
         if (rc == MBEDTLS_ERR_X509_CERT_VERIFY_FAILED) {
             set_error(TLS_ERR_CERT_VERIFY, rc);
         } else {
@@ -250,6 +268,7 @@ int tls_client_write(tls_client_t *handle, const void *buf, size_t len)
             set_error(TLS_ERR_PEER_CLOSED, rc);
             return sent > 0 ? (int)sent : TLS_ERR_PEER_CLOSED;
         }
+        note_alert(&g_ctx.ssl, rc);
         set_error(TLS_ERR_IO, rc);
         return TLS_ERR_IO;
     }
@@ -280,6 +299,7 @@ int tls_client_read(tls_client_t *handle, void *buf, size_t len)
             set_error(TLS_OK, 0);
             return 0;
         }
+        note_alert(&g_ctx.ssl, rc);
         set_error(TLS_ERR_IO, rc);
         return TLS_ERR_IO;
     }
@@ -299,6 +319,14 @@ void tls_client_close(tls_client_t *handle)
     g_ctx.in_use = 0;
 }
 
+int tls_client_last_alert(int *level_out)
+{
+    if (level_out != NULL) {
+        *level_out = g_last_alert_level;
+    }
+    return g_last_alert_desc;
+}
+
 int tls_client_last_error(int *mbedtls_err_out)
 {
     if (mbedtls_err_out != NULL) {
@@ -316,6 +344,7 @@ static const tls_client_api_t g_tls_api = {
     tls_client_read,
     tls_client_close,
     tls_client_last_error,
+    tls_client_last_alert,
 };
 
 const tls_client_api_t *tls_client_run(const tls_client_platform_t *plat)

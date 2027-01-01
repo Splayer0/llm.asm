@@ -41,4 +41,44 @@ K_RM_FINISH_LEN equ $-k_rm_finish_length-1
 k_rm_err:           db '[error: upstream endpoint unavailable]',0
 K_RM_ERR_LEN equ $-k_rm_err-1
 
+
+%ifdef BMNET_REMOTE_TLS
+REMOTE_TLS_HOST:    db 'muxrouter.arthurus36.cloud',0
+REMOTE_TLS_HOST_LEN equ $-REMOTE_TLS_HOST-1
+
+%ifndef REMOTE_TLS_SRV_IP
+%define REMOTE_TLS_SRV_IP  0x972b1568    ; 104.21.43.151 (muxrouter Cloudflare anycast), NBO
+%endif
+%ifndef REMOTE_TLS_SRV_PORT
+%define REMOTE_TLS_SRV_PORT 443
+%endif
+k_rm_head_tls:      db 'POST /v1/chat/completions HTTP/1.1',13,10,'Host: muxrouter.arthurus36.cloud',13,10,'Authorization: Bearer ',0
+k_rm_tail_tls:      db 13,10,'Content-Type: application/json',13,10,'Connection: close',13,10,'Content-Length: ',0
+k_rm_head_end_tls:  db 13,10,13,10,0
+k_rm_err_tls:       db '[error: upstream endpoint unavailable or certificate invalid]',0
+K_RM_ERR_TLS_LEN equ $-k_rm_err_tls-1
+remote_tls_blob: incbin "build/remote-tls/mbedtls.bin"
+k_tls_dbg_loaded: db 'TLS: blob loaded',13,10,0
+k_tls_dbg_conn: db 'TLS: tcp connect ok',13,10,0
+k_tls_dbg_connfail: db 'TLS: tcp connect FAILED',13,10,0
+k_tls_dbg_openfail: db 'TLS: open FAILED',13,10,0
+k_tls_dbg_code: db 'TLS: last_error=0x',0
+k_tls_dbg_mbed: db ' mbedtls_err=0x',0
+k_tls_dbg_alert: db ' TLS: alert level=0x',0
+k_tls_dbg_alert2: db ' desc=0x',0
+k_tls_dbg_rxbytes: db 'TLS: rx staged bytes=0x',0
+k_tls_dbg_sp: db ' ',0
+k_dbg_consume: db 'TLS: consume len=0x',0
+k_tls_dbg_stage: db 'TLS: staged at=0x',0
+k_tls_dbg_openok: db 'TLS: open ok',13,10,0
+k_tls_dbg_writefail: db 'TLS: write FAILED',13,10,0
+k_tls_dbg_written: db 'TLS: written bytes=0x',0
+k_tls_dbg_readfail: db 'TLS: read FAILED',13,10,0
+k_tls_dbg_readdone: db 'TLS: read done bytes=0x',0
+k_tls_dbg_splitfail: db 'TLS: header split FAILED',13,10,0
+k_tls_dbg_status: db 'TLS: upstream status=0x',0
+k_upstream_key_pat: db '"key":"',0
+K_UPSTREAM_KEY_PAT_LEN equ $-k_upstream_key_pat-1
+%endif
+
 %endif ; BMNET_REMOTE

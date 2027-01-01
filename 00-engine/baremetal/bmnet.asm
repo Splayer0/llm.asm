@@ -21,6 +21,9 @@
 %define ST_CON_IN 48
 %define ST_CON_OUT 64
 %define ST_RUNTIME_SERVICES 88
+%ifdef BMNET_REMOTE_TLS
+%define BS_ALLOCATE_PAGES 40          ; EFI_BOOT_SERVICES.AllocatePages
+%endif
 %define ST_BOOT_SERVICES 96
 %define ST_NUM_TABLES 104
 %define ST_CONFIG_TABLE 112
@@ -82,6 +85,9 @@ efi_call:
 %include "net/http_openai.inc"
 %ifdef BMNET_REMOTE
 %include "net/remote_engine.inc"
+%ifdef BMNET_REMOTE_TLS
+%include "net/remote_tls_inc.inc"
+%endif
 %endif
 
 entry:
@@ -124,6 +130,14 @@ entry:
     call net_stack_init
     test eax,eax
     jz .hold
+%ifdef BMNET_REMOTE_TLS
+    ; Load the mbedTLS blob early so failures surface at boot
+    call remote_tls_init
+    test eax,eax
+    jnz .tls_ok
+    say k_tls_fail
+.tls_ok:
+%endif
 %ifdef BMNET_REMOTE
     lea rdi,[remote_generate_fn]
 %else
@@ -565,7 +579,9 @@ k_banner: db 'llm.asm bare-metal LAN API (network slice, mock engine), UEFI boot
 k_reloc: db 'Image relocation mismatch; stopping.',13,10,0
 k_pmt: db 'ACPI PM timer port 0x',0
 k_no_pmt: db 'ACPI PM timer not found; net clock falls back to a fixed TSC rate',13,10,0
-%ifdef BMNET_REMOTE
+%ifdef BMNET_REMOTE_TLS
+k_serving: db 'Serving on port 8080 (remote engine -> HTTPS muxrouter). q or Esc stops.',13,10,0
+%elifdef BMNET_REMOTE
 k_serving: db 'Serving on port 8080 (remote engine -> LAN bridge). q or Esc stops.',13,10,0
 %else
 k_serving: db 'Serving on port 8080 (mock engine). q or Esc stops.',13,10,0
@@ -573,6 +589,8 @@ k_serving: db 'Serving on port 8080 (mock engine). q or Esc stops.',13,10,0
 k_requests: db 'HTTP requests: ',0
 k_stopping: db 'Stopping: SNP Shutdown/Stop.',13,10,0
 k_hold: db 'Network unavailable; holding 60 s.',13,10,0
+k_tls_fail: db 'mbedTLS blob load failed; remote HTTPS unavailable.',13,10,0
+k_serving_tls: db 'Serving on port 8080 (remote engine -> HTTPS muxrouter). q or Esc stops.',13,10,0
 k_reset: db 'ResetSystem(cold).',13,10,0
 k_crlf: db 13,10,0
 k_hex: db '0123456789ABCDEF'
@@ -607,6 +625,9 @@ wide: resw WIDE_CHARS
 %include "net/net_state.inc"
 %ifdef BMNET_REMOTE
 %include "net/remote_bss.inc"
+%ifdef BMNET_REMOTE_TLS
+%include "net/remote_tls_bss.inc"
+%endif
 %endif
 reserve_align 4096
 virtual_end:

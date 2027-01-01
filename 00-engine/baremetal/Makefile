@@ -21,7 +21,7 @@ USB_OUT ?= build/llm-asm-$(TARGET)-usb.img
 NVIDIA ?= build/open-gpu-kernel-modules-610.43.02
 NVPROBE := build/nvprobe
 
-.PHONY: all qwen35-efi iso usb-img media boot verify test-net clean fuzz fuzz-replay nvprobe nvprobe-audit bmnet bmnet-test bmnet-remote bmnet-remote-test remote-tls remote-tls-clean netprobe netprobe-test bmload test-bmload bmload-test bmb-media bmb-blobs-test bmb bmb-audit bmb-audit-all bmb-sim-m1 bmb-sim-m2 ehsim ehsim-test m3blob m3sim m3hw m3hw-audit m5blob m5sim m5sim-test m5hw m5hw-audit
+.PHONY: all qwen35-efi iso usb-img media boot verify test-net clean fuzz fuzz-replay nvprobe nvprobe-audit bmnet bmnet-test bmnet-remote bmnet-remote-test bmnet-remote-tls bmnet-remote-tls-test remote-tls remote-tls-clean netprobe netprobe-test bmload test-bmload bmload-test bmb-media bmb-blobs-test bmb bmb-audit bmb-audit-all bmb-sim-m1 bmb-sim-m2 ehsim ehsim-test m3blob m3sim m3hw m3hw-audit m5blob m5sim m5sim-test m5hw m5hw-audit
 
 all: build/BOOTX64.EFI build/libgpu.so
 
@@ -173,6 +173,16 @@ bmnet-test: $(BMNET)/boot.iso
 # M4a with the remote engine: browser chat UI -> LAN bridge -> OpenAI-compatible HTTPS endpoint.
 bmnet-remote:
 	$(MAKE) BMNET_DEFS=-DBMNET_REMOTE=1 BMNET_TAG=-remote build/bmnet-remote/boot.iso build/bmnet-remote/boot.img
+
+# Direct HTTPS to muxrouter (mbedTLS blob), no LAN bridge. TLS key entered at runtime.
+bmnet-remote-tls:
+	$(MAKE) BMNET_DEFS="-DBMNET_REMOTE=1 -DBMNET_REMOTE_TLS=1" BMNET_TAG=-remote-tls build/bmnet-remote-tls/boot.iso build/bmnet-remote-tls/boot.img
+
+bmnet-remote-tls-test:
+	$(MAKE) BMNET_DEFS="-DBMNET_REMOTE=1 -DBMNET_REMOTE_TLS=1" BMNET_TAG=-remote-tls build/bmnet-remote-tls/boot.iso
+	python3 tests/net_qemu.py build/bmnet-remote-tls/boot.iso build/bmnet-remote-tls/qemu.log --nic e1000 --rom --fwd 18080 \
+	  --on "Serving on port 8080" --run "python3 tests/bmnet_remote_check.py http://127.0.0.1:18080 --log build/bmnet-remote-tls/qemu.log" \
+	  --send q --until "ResetSystem(cold)" --timeout 240
 
 bmnet-remote-test:
 	$(MAKE) BMNET_DEFS=-DBMNET_REMOTE=1 BMNET_TAG=-remote build/bmnet-remote/boot.iso

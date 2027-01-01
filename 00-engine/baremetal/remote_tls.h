@@ -108,6 +108,10 @@ void tls_client_close(tls_client_t *handle);
  */
 int tls_client_last_error(int *mbedtls_err_out);
 
+/* Return the description byte of the last fatal alert received (-1 if none);
+ * *level_out receives the alert level byte (-1 if none). */
+int tls_client_last_alert(int *level_out);
+
 /*
  * Blob entry dispatch table returned by tls_client_run() when loaded as a
  * relocatable flat binary (build/remote-tls/mbedtls.bin).
@@ -124,6 +128,7 @@ typedef struct {
     int            (*read)(tls_client_t *handle, void *buf, size_t len);
     void           (*close)(tls_client_t *handle);
     int            (*last_error)(int *mbedtls_err_out);
+    int            (*last_alert)(int *level_out);   /* may be NULL on older blobs */
 } tls_client_api_t;
 
 /*

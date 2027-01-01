@@ -26,6 +26,15 @@
 %ifndef REMOTE_SRV_PORT
 %define REMOTE_SRV_PORT 8124
 %endif
+%ifdef BMNET_REMOTE_TLS
+; muxrouter upstream (no guest DNS; build-time literal). Override with -D.
+%ifndef REMOTE_TLS_SRV_IP
+%define REMOTE_TLS_SRV_IP 0x972b1568       ; 104.21.43.151 packed LE
+%endif
+%ifndef REMOTE_TLS_SRV_PORT
+%define REMOTE_TLS_SRV_PORT 443
+%endif
+%endif
 
 %define RM_REQ_CAP      32768              ; upstream request JSON
 %define RM_TX_CAP       40960              ; RM_REQ_CAP + HTTP headroom
@@ -113,7 +122,11 @@ remote_generate_fn:
     ; ---- POST to the bridge ----
     lea rdi,[remote_req]
     mov esi,[remote_req_len]
+%ifdef BMNET_REMOTE_TLS
+    call remote_post_tls
+%else
     call remote_post
+%endif
     test eax,eax
     jz .fail_emit
     ; ---- parse the JSON answer, emit via cb ----
@@ -128,8 +141,13 @@ remote_generate_fn:
     jmp .ret
 .fail_emit:
     mov qword [r13+HSTAT_FINISH],2      ; abort
+%ifdef BMNET_REMOTE_TLS
+    lea rdi,[k_rm_err_tls]
+    mov esi,K_RM_ERR_TLS_LEN
+%else
     lea rdi,[k_rm_err]
     mov esi,K_RM_ERR_LEN
+%endif
     mov rdx,[r12+HREQ_CB_CTX]
     mov rax,[r12+HREQ_STREAM_CB]
     call rax
