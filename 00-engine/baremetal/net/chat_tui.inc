@@ -54,6 +54,19 @@ chat_tui_main:
     test rax,rax
     jz .tui_loop
 
+    ; ---- command dispatch ----
+    lea rsi,[chat_inbuf]
+    lea rdi,[cmd_quit]
+    mov ecx,cmd_quit_len
+    call str_eq
+    test eax,eax
+    jnz .tui_quit
+    lea rdi,[cmd_clear]
+    mov ecx,cmd_clear_len
+    call str_eq
+    test eax,eax
+    jnz .tui_clear
+
     ; ---- check upstream key is set ----
     mov rsi,remote_tls_upstream_key
     test byte [rsi],0
@@ -85,6 +98,55 @@ chat_tui_main:
     pop r13
     pop r12
     pop rbx
+    ret
+
+.tui_clear:
+    call clear_screen
+    call tui_draw_header
+    jmp .tui_loop
+
+; ----------------------------------------------------------------------------
+; str_eq(rsi = strA, rdi = strB, ecx = len) -> eax = 1 if first ecx bytes match
+; ----------------------------------------------------------------------------
+str_eq:
+    push rsi
+    push rdi
+    push rcx
+    push rax
+    xor eax,eax
+.str_lp:
+    cmp rcx,0
+    je .str_match
+    lodsb
+    mov dl,[rdi]
+    inc rdi
+    cmp al,dl
+    jne .str_nomatch
+    dec rcx
+    jmp .str_lp
+.str_match:
+    mov eax,1
+    jmp .str_done
+.str_nomatch:
+    xor eax,eax
+.str_done:
+    pop rax
+    pop rcx
+    pop rdi
+    pop rsi
+    ret
+
+; ----------------------------------------------------------------------------
+; clear_screen() - clear the ConOut screen via UEFI firmware
+; ----------------------------------------------------------------------------
+clear_screen:
+    push rdi
+    push rax
+    mov rdi,[con_out]
+    mov rax,[rdi+CON_OUT_CLEAR_SCREEN]
+    call efi_call
+    pop rax
+    pop rdi
     ret
 
 ; ----------------------------------------------------------------------------
@@ -138,13 +200,16 @@ tui_read_line:
     test eax,eax
     jz .rl_poll                   ; scan code only (no Unicode)
 
-    ; Esc or q: quit
+    ; Esc or q: quit (only when nothing typed yet; otherwise treat as text)
+    cmp ebx,0
+    jne .rl_printable
     cmp al,27
     je .rl_quit
     cmp al,'q'
     je .rl_quit
     cmp al,'Q'
     je .rl_quit
+    jmp .rl_printable
 
     ; Enter
     cmp al,13
@@ -159,6 +224,7 @@ tui_read_line:
     je .rl_bs
 
     ; Printable character
+.rl_printable:
     cmp al,32
     jb .rl_poll
     cmp al,126
@@ -500,6 +566,12 @@ k_ant_msg_open:  db '{"role":"',0
 k_ant_role_user: db 'user',0
 k_ant_content_open: db '","content":"',0
 k_ant_msg_close: db '"}]}',0
+
+; TUI commands
+cmd_quit:     db 'quit',0
+cmd_quit_len: equ $-cmd_quit
+cmd_clear:    db 'clear',0
+cmd_clear_len:equ $-cmd_clear
 
 %endif  ; BMNET_REMOTE_TLS
 %endif  ; CHAT_TUI_INC
