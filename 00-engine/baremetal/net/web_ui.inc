@@ -87,7 +87,7 @@ db 'const m=document.createElement("div");m.className="meta";m.textContent=`[${a
 db '}else{',
 db 'const rd=res.body.getReader(),dec=new TextDecoder();let buf="";',
 db 'while(true){const{value,done}=await rd.read();if(done)break;buf+=dec.decode(value,{stream:true});',
-db 'let nl;while((nl=buf.indexOf("\\n"))>=0){const ln=buf.slice(0,nl).trim();buf=buf.slice(nl+1);',
+db 'let nl;while((nl=buf.indexOf("\n"))>=0){const ln=buf.slice(0,nl).trim();buf=buf.slice(nl+1);',
 db 'if(!ln.startsWith("data:"))continue;const p=ln.slice(5).trim();if(p==="[DONE]")break;',
 db 'try{const o=JSON.parse(p);const c=o.choices&&o.choices[0]&&o.choices[0].delta&&o.choices[0].delta.content;',
 db 'if(c){acc+=c;toks++;ui.b.textContent=acc;log.scrollTop=log.scrollHeight;}}catch(_){}}}}',
