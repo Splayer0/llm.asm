@@ -55,6 +55,7 @@ chat_tui_main:
 
     call clear_screen
     call tui_draw_header
+    call draw_input_line
 
 .tui_loop:
     ; ---- poll network (keep HTTP server alive) ----
