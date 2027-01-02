@@ -229,8 +229,6 @@ tui_read_key:
     jmp .rk_none
 
 .rk_unicode:
-    test eax,eax
-    jnz .rk_none                   ; scan code + Unicode, ignore
     mov eax,edx
     jmp .rk_done
 
