@@ -98,17 +98,6 @@ k_tls_dbg_splitfail: db 'TLS: header split FAILED',13,10,0
 k_tls_dbg_status: db 'TLS: upstream status=0x',0
 k_upstream_key_pat: db '"key":"',0
 K_UPSTREAM_KEY_PAT_LEN equ $-k_upstream_key_pat-1
-; In-guest chat TUI strings (Phase 4)
-k_tui_title:   db 'llm.asm :: Bare-Metal Chat TUI',0
-k_tui_provider:db 'Provider: ',0
-k_tui_status_conn: db 'Status: connected',0
-k_tui_status_nokey: db 'Status: no key set (POST /v1/upstream)',0
-k_tui_prompt:  db '> ',0
-k_tui_user:    db 'you: ',0
-k_tui_asst:    db 'assistant: ',0
-k_tui_enter:   db '(Enter to send, Esc to quit)',0
-k_tui_err_send:db '[send failed]',0
-k_tui_err_nokey:db '[no upstream key set]',0
 %endif
 
 %endif ; BMNET_REMOTE

@@ -34,6 +34,8 @@ key_buf:             resb 8               ; ConIn->ReadKey key buffer
 ; In-guest chat TUI state (Phase 4)
 chat_inbuf:          resb 256             ; input line buffer
 chat_inlen:          resq 1               ; bytes in input buffer
+chat_cursor_pos:     resq 1               ; cursor position within input buffer
+tmp_insert_char:     resb 1               ; temp char for insert
 chat_msg_count:      resq 1               ; number of stored messages
 chat_scroll:         resq 1               ; scroll offset (0 = newest message)
 chat_provider:       resb 64             ; provider name for header
