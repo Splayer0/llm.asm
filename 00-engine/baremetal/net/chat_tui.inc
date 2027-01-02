@@ -184,13 +184,30 @@ draw_input_line:
 
 ; ----------------------------------------------------------------------------
 ; tui_read_key() -> rax = key code or Unicode, or 0 if none
+;   Blocks until a key is pressed using BS->WaitForEvent on ConIn->WaitForKey.
 ; ----------------------------------------------------------------------------
 tui_read_key:
     push rsi
+    push rdx
+    push rcx
+    push r8
+    push r9
+    push rax
 
     call net_poll
     call tcpc_pump
 
+    ; Wait for a key to be available (blocking)
+    mov rdi,[con_in]
+    mov rax,[rdi+16]              ; WaitForKey event (offset 16 in SIMPLE_TEXT_INPUT_PROTOCOL)
+    mov rdx,[bs]
+    mov rax,[rdx+96]              ; BS_WAIT_FOR_EVENT
+    mov rcx,1
+    mov r8,rax                    ; event
+    xor r9,r9                     ; index
+    call efi_call
+
+    ; Read the key
     mov rdi,[con_in]
     lea rsi,[key_buf]
     mov rax,[rdi+CON_IN_READ_KEY]
@@ -243,8 +260,21 @@ tui_read_key:
 .rk_end:   mov eax,SCAN_END;   jmp .rk_done
 
 .rk_none:
+    pop rax
+    pop r9
+    pop r8
+    pop rcx
+    pop rdx
+    pop rsi
     xor eax,eax
+    ret
+
 .rk_done:
+    pop rax
+    pop r9
+    pop r8
+    pop rcx
+    pop rdx
     pop rsi
     ret
 
