@@ -1,40 +1,15 @@
 ; ============================================================================
 ; net/chat_tui.inc - In-guest console chat TUI (Phase 4)
 ;
-; ConOut-based text-mode chat TUI with box-drawing borders, colors,
-; cursor-positioned input line, backspace, and arrow-key line editing.
+; Plain text ConOut chat interface. Simple header, status line, message
+; history, and input prompt. Backspace supported via UEFI scan code 0x0E.
+; No borders or colors — guaranteed to render on any UEFI ConOut.
 ; ============================================================================
 
 %ifndef CHAT_TUI_INC
 %define CHAT_TUI_INC
 
 %ifdef BMNET_REMOTE_TLS
-
-; ---- ConOut function offsets (EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL) ----
-%define CON_OUT_SET_ATTRIBUTE   32
-%define CON_OUT_SET_CURSOR_POS  40
-%define CON_OUT_ENABLE_CURSOR   56
-
-; ---- Text attributes (foreground | background << 4) ----
-%define ATTR_DEFAULT      0x0F    ; white on black
-%define ATTR_USER         0x0A    ; green on black
-%define ATTR_ASSISTANT    0x0B    ; cyan on black
-%define ATTR_HEADER       0x1E    ; blue bg, white text
-%define ATTR_STATUS       0x70    ; black on light gray
-%define ATTR_BORDER       0x07    ; gray on black
-%define ATTR_ERROR        0x0C    ; red on black
-
-; ---- Screen dimensions ----
-%define TUI_WIDTH   80
-%define TUI_HEIGHT  25
-
-; ---- Box-drawing characters (ASCII) ----
-%define BOX_HORZ   '-'
-%define BOX_VERT   '|'
-%define BOX_TL     '+'
-%define BOX_TR     '+'
-%define BOX_BL     '+'
-%define BOX_BR     '+'
 
 ; ---- UEFI scan codes ----
 %define SCAN_ESC    0x17
@@ -46,8 +21,6 @@
 %define SCAN_RIGHT  0x84
 %define SCAN_HOME   0x97
 %define SCAN_END    0x99
-
-%define TUI_INPUT_ROW   (TUI_HEIGHT - 1)
 
 ; ----------------------------------------------------------------------------
 ; clear_screen() - clear the ConOut screen via UEFI firmware
@@ -80,9 +53,8 @@ chat_tui_main:
     mov [chat_inlen],rax
     mov byte [chat_inbuf],0
 
-    ; ---- draw border + header ----
-    call enable_cursor
-    call tui_redraw
+    call clear_screen
+    call tui_draw_header
 
 .tui_loop:
     ; ---- poll network (keep HTTP server alive) ----
@@ -101,7 +73,6 @@ chat_tui_main:
     jmp .tui_loop
 
 .tui_quit:
-    call disable_cursor
     call clear_screen
     pop r15
     pop r14
@@ -111,114 +82,38 @@ chat_tui_main:
     ret
 
 ; ----------------------------------------------------------------------------
-; tui_redraw() - redraw entire screen
+; tui_draw_header() - draw title and status
+; ----------------------------------------------------------------------------
+tui_draw_header:
+    push rdi
+    push rsi
+    lea rdi,[k_tui_title]
+    call puts
+    call nl
+    ; Status
+    mov rsi,remote_tls_upstream_key
+    test byte [rsi],0
+    jnz .hdr_conn
+    lea rdi,[k_tui_status_nokey]
+    jmp .hdr_status
+.hdr_conn:
+    lea rdi,[k_tui_status_conn]
+.hdr_status:
+    call puts
+    call nl
+    call nl                      ; blank line before messages
+    pop rsi
+    pop rdi
+    ret
+
+; ----------------------------------------------------------------------------
+; tui_redraw() - redraw entire screen (simple: clear + header + messages)
 ; ----------------------------------------------------------------------------
 tui_redraw:
     call clear_screen
-    call draw_border
-    call draw_title
-    call draw_status
+    call tui_draw_header
     call draw_messages
     call draw_input_line
-    ret
-
-; ----------------------------------------------------------------------------
-; draw_border() - draw ASCII border around screen
-; ----------------------------------------------------------------------------
-draw_border:
-    push rdi
-    push rax
-    push rcx
-
-    mov eax,ATTR_BORDER
-    call set_attribute
-
-    ; top border
-    mov dl,0
-    mov dh,0
-    call set_cursor_position
-    lea rsi,[box_top_str]
-    call puts
-
-    ; bottom border
-    mov dl,0
-    mov dh,TUI_HEIGHT-1
-    call set_cursor_position
-    lea rsi,[box_bot_str]
-    call puts
-
-    ; side borders
-    mov ecx,1
-.vert_loop:
-    cmp ecx,TUI_HEIGHT-1
-    je .vert_done
-    mov dl,0
-    mov dh,cl
-    call set_cursor_position
-    mov al,BOX_VERT
-    call emit
-    mov dl,TUI_WIDTH-1
-    call set_cursor_position
-    mov al,BOX_VERT
-    call emit
-    inc ecx
-    jmp .vert_loop
-.vert_done:
-
-    pop rcx
-    pop rax
-    pop rdi
-    ret
-
-; ----------------------------------------------------------------------------
-; draw_title() - draw title in header area
-; ----------------------------------------------------------------------------
-draw_title:
-    push rdi
-    push rax
-
-    mov eax,ATTR_HEADER
-    call set_attribute
-    mov dl,2
-    mov dh,1
-    call set_cursor_position
-    lea rsi,[k_tui_title]
-    call puts
-
-    pop rax
-    pop rdi
-    ret
-
-; ----------------------------------------------------------------------------
-; draw_status() - draw protocol + key status
-; ----------------------------------------------------------------------------
-draw_status:
-    push rdi
-    push rax
-
-    mov eax,ATTR_STATUS
-    call set_attribute
-    mov dl,2
-    mov dh,2
-    call set_cursor_position
-    lea rsi,[k_tui_status_label]
-    call puts
-
-    mov dl,40
-    mov dh,2
-    call set_cursor_position
-    mov rsi,remote_tls_upstream_key
-    test byte [rsi],0
-    jnz .key_set
-    lea rsi,[k_tui_status_nokey]
-    jmp .key_done
-.key_set:
-    lea rsi,[k_tui_status_key_set]
-.key_done:
-    call puts
-
-    pop rax
-    pop rdi
     ret
 
 ; ----------------------------------------------------------------------------
@@ -239,34 +134,18 @@ draw_messages:
 .draw_msg_loop:
     cmp esi,[chat_msg_count]
     je .draw_done
-    cmp ebx,17                ; max rows between border and input
+    cmp ebx,20                ; max rows
     je .draw_done
 
     movzx eax,byte [chat_msg_role+esi]
     test eax,eax
     jnz .msg_asst
-    mov eax,ATTR_USER
-    jmp .msg_color
-.msg_asst:
-    mov eax,ATTR_ASSISTANT
-.msg_color:
-    call set_attribute
-
-    mov dl,2
-    mov dh,4
-    add dh,bl
-    call set_cursor_position
-
-    movzx eax,byte [chat_msg_role+esi]
-    test eax,eax
-    jnz .pfx_asst
     lea rsi,[k_tui_prefix_user]
-    call puts
     jmp .pfx_done
-.pfx_asst:
+.msg_asst:
     lea rsi,[k_tui_prefix_asst]
-    call puts
 .pfx_done:
+    call puts
 
     mov eax,[chat_msg_off+esi*4]
     mov edx,[chat_msg_len+esi*4]
@@ -291,39 +170,13 @@ draw_messages:
 draw_input_line:
     push rdi
     push rsi
-    push rax
-    push rcx
 
-    mov eax,ATTR_BORDER
-    call set_attribute
-    mov dl,0
-    mov dh,TUI_INPUT_ROW
-    call set_cursor_position
-    lea rsi,[box_mid_str]
+    lea rdi,[k_tui_prompt]
     call puts
-
-    mov eax,ATTR_DEFAULT
-    call set_attribute
-    mov dl,2
-    mov dh,TUI_INPUT_ROW+1
-    call set_cursor_position
-    lea rsi,[k_tui_prompt]
-    call puts
-
-    mov dl,2 + k_tui_prompt_len
-    mov dh,TUI_INPUT_ROW+1
-    call set_cursor_position
     mov rsi,chat_inbuf
     call puts
+    call nl
 
-    ; position cursor at end of input
-    mov dl,2 + k_tui_prompt_len
-    add dl,[chat_inlen]
-    mov dh,TUI_INPUT_ROW+1
-    call set_cursor_position
-
-    pop rcx
-    pop rax
     pop rsi
     pop rdi
     ret
@@ -332,7 +185,6 @@ draw_input_line:
 ; tui_read_key() -> rax = key code or Unicode, or 0 if none
 ; ----------------------------------------------------------------------------
 tui_read_key:
-    push rbx
     push rsi
 
     call net_poll
@@ -393,14 +245,12 @@ tui_read_key:
     xor eax,eax
 .rk_done:
     pop rsi
-    pop rbx
     ret
 
 ; ----------------------------------------------------------------------------
 ; tui_handle_key() - process a key press
 ; ----------------------------------------------------------------------------
 tui_handle_key:
-    push rbx
     push rcx
 
     cmp eax,SCAN_UP
@@ -473,7 +323,6 @@ tui_handle_key:
 
 .th_done:
     pop rcx
-    pop rbx
     ret
 
 ; ----------------------------------------------------------------------------
@@ -481,7 +330,6 @@ tui_handle_key:
 ; ----------------------------------------------------------------------------
 tui_insert_char:
     push rbx
-    push rsi
 
     mov ebx,[chat_inlen]
     cmp ebx,240
@@ -491,10 +339,8 @@ tui_insert_char:
     mov [chat_inbuf+ebx],al
     inc dword [chat_inlen]
     mov byte [chat_inbuf+ebx+1],0
-    call tui_redraw
 
 .tic_done:
-    pop rsi
     pop rbx
     ret
 
@@ -503,8 +349,6 @@ tui_insert_char:
 ; ----------------------------------------------------------------------------
 tui_backspace:
     push rbx
-    push rcx
-    push rsi
 
     mov ebx,[chat_inlen]
     test ebx,ebx
@@ -512,10 +356,7 @@ tui_backspace:
     dec ebx
     mov [chat_inlen],ebx
     mov byte [chat_inbuf+ebx],0
-    call tui_redraw
 .tbs_done:
-    pop rsi
-    pop rcx
     pop rbx
     ret
 
@@ -524,13 +365,13 @@ tui_backspace:
 ; ----------------------------------------------------------------------------
 tui_delete_key:
     push rbx
+
     mov ebx,[chat_inlen]
     test ebx,ebx
     jz .tud_done
     dec ebx
     mov [chat_inlen],ebx
     mov byte [chat_inbuf+ebx],0
-    call tui_redraw
 .tud_done:
     pop rbx
     ret
@@ -550,7 +391,6 @@ tui_cursor_end:    ret
 ; ----------------------------------------------------------------------------
 tui_submit_message:
     push rbx
-    push rcx
 
     mov eax,[chat_inlen]
     test eax,eax
@@ -580,67 +420,7 @@ tui_submit_message:
 .tsm_nokey:
     call tui_add_nokey_msg
 .tsm_done:
-    pop rcx
     pop rbx
-    ret
-
-; ----------------------------------------------------------------------------
-; ConOut helpers
-; ----------------------------------------------------------------------------
-
-set_attribute:
-    push rdi
-    push rax
-    push rdx
-    mov rdi,[con_out]
-    mov rax,[rdi+CON_OUT_SET_ATTRIBUTE]
-    mov rdx,rax
-    call efi_call
-    pop rdx
-    pop rax
-    pop rdi
-    ret
-
-set_cursor_position:
-    push rdi
-    push rax
-    push rdx
-    push rcx
-    mov rdi,[con_out]
-    mov rax,[rdi+CON_OUT_SET_CURSOR_POS]
-    movzx rdx,dl
-    movzx rcx,cl
-    call efi_call
-    pop rcx
-    pop rdx
-    pop rax
-    pop rdi
-    ret
-
-enable_cursor:
-    push rdi
-    push rax
-    push rdx
-    mov rdi,[con_out]
-    mov rax,[rdi+CON_OUT_ENABLE_CURSOR]
-    mov rdx,1
-    call efi_call
-    pop rdx
-    pop rax
-    pop rdi
-    ret
-
-disable_cursor:
-    push rdi
-    push rax
-    push rdx
-    mov rdi,[con_out]
-    mov rax,[rdi+CON_OUT_ENABLE_CURSOR]
-    xor rdx,rdx
-    call efi_call
-    pop rdx
-    pop rax
-    pop rdi
     ret
 
 ; ----------------------------------------------------------------------------
@@ -648,8 +428,6 @@ disable_cursor:
 ; ----------------------------------------------------------------------------
 tui_store_user_msg:
     push rbx
-    push rcx
-    push rdi
 
     mov ebx,[chat_msg_count]
     cmp ebx,32
@@ -660,8 +438,6 @@ tui_store_user_msg:
     call tui_store_str
     inc dword [chat_msg_count]
 .tsum_full:
-    pop rdi
-    pop rcx
     pop rbx
     ret
 
@@ -670,6 +446,7 @@ tui_store_user_msg:
 ; ----------------------------------------------------------------------------
 tui_store_str:
     push rbx
+    push r12
     push rcx
     push rdi
 
@@ -702,6 +479,7 @@ tui_store_str:
 .tss_full:
     pop rdi
     pop rcx
+    pop r12
     pop rbx
     ret
 
@@ -832,29 +610,17 @@ tui_display_answer:
 ; ----------------------------------------------------------------------------
 tui_add_err_msg:
     push rdi
-    push rax
-    mov eax,ATTR_ERROR
-    call set_attribute
     lea rdi,[k_tui_err_send]
     call puts
     call nl
-    mov eax,ATTR_DEFAULT
-    call set_attribute
-    pop rax
     pop rdi
     ret
 
 tui_add_nokey_msg:
     push rdi
-    push rax
-    mov eax,ATTR_ERROR
-    call set_attribute
     lea rdi,[k_tui_err_nokey]
     call puts
     call nl
-    mov eax,ATTR_DEFAULT
-    call set_attribute
-    pop rax
     pop rdi
     ret
 
@@ -951,17 +717,13 @@ tui_send_message:
 
 k_tui_title:          db 'llm.asm :: Bare-Metal Chat TUI',0
 
-k_tui_status_label:   db 'Protocol: ',0
-k_tui_proto_openai:   db 'OpenAI-compatible    ',0
-k_tui_proto_anthropic:db 'Anthropic         ',0
-k_tui_status_key_set: db 'Key: set     ',0
-k_tui_status_nokey:   db 'Key: not set     ',0
+k_tui_status_conn:    db 'Protocol: OpenAI    Key: set',0
+k_tui_status_nokey:   db 'Protocol: OpenAI    Key: not set (POST /v1/upstream)',0
 
 k_tui_prefix_user:    db '> user: ',0
 k_tui_prefix_asst:    db '  assistant: ',0
 
 k_tui_prompt:         db '> ',0
-k_tui_prompt_len:     equ $-k_tui_prompt
 
 k_tui_err_send:       db '[send failed]',0
 k_tui_err_nokey:      db '[no upstream key set - POST /v1/upstream]',0
@@ -979,16 +741,6 @@ cmd_quit:     db 'quit',0
 cmd_quit_len: equ $-cmd_quit
 cmd_clear:    db 'clear',0
 cmd_clear_len:equ $-cmd_clear
-
-box_top_str:  db BOX_TL
-              times (TUI_WIDTH-2) db BOX_HORZ
-              db BOX_TR,0
-box_bot_str:  db BOX_BL
-              times (TUI_WIDTH-2) db BOX_HORZ
-              db BOX_BR,0
-box_mid_str:  db BOX_VERT
-              times (TUI_WIDTH-2) db ' '
-              db BOX_VERT,0
 
 %endif  ; BMNET_REMOTE_TLS
 %endif  ; CHAT_TUI_INC
