@@ -340,6 +340,7 @@ tui_insert_char:
     mov [chat_inbuf+ebx],al
     inc dword [chat_inlen]
     mov byte [chat_inbuf+ebx+1],0
+    call emit
 
 .tic_done:
     pop rbx
@@ -357,6 +358,12 @@ tui_backspace:
     dec ebx
     mov [chat_inlen],ebx
     mov byte [chat_inbuf+ebx],0
+    mov al,8
+    call emit
+    mov al,' '
+    call emit
+    mov al,8
+    call emit
 .tbs_done:
     pop rbx
     ret
