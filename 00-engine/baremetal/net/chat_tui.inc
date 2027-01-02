@@ -184,34 +184,14 @@ draw_input_line:
 
 ; ----------------------------------------------------------------------------
 ; tui_read_key() -> rax = key code or Unicode, or 0 if none
-;   Blocks until a key is pressed using BS->WaitForEvent on ConIn->WaitForKey.
+;   Non-blocking: polls ConIn->ReadKey. Returns 0 if no key waiting.
 ; ----------------------------------------------------------------------------
 tui_read_key:
-    push rbx
     push rsi
-    push rdx
-    push rcx
-    push r8
-    push r9
-    push rax
 
     call net_poll
     call tcpc_pump
 
-    ; Wait for a key to be available (blocking)
-    ; efi_call remaps: RDI->RCX(1st), RSI->RDX(2nd), RDX->R8(3rd), RCX->R9(4th)
-    mov rdi,[con_in]
-    mov rsi,[rdi+16]      ; rsi = WaitForKey event (2nd arg)
-    mov rdx,[bs]          ; rdx = boot services table
-    mov rbx,[rdx+96]      ; rbx = WaitForEvent function pointer
-    mov rdi,1             ; NumberOfEvents = 1 (1st arg)
-    sub rsp,8             ; stack space for Index output
-    mov rdx,rsp           ; Index pointer (3rd arg)
-    mov rax,rbx           ; rax = function pointer for efi_call
-    call efi_call
-    add rsp,8
-
-    ; Read the key
     mov rdi,[con_in]       ; save con_in
     mov rax,[rdi+CON_IN_READ_KEY]  ; RAX = ReadKey function pointer
     mov rdi,key_buf         ; RDI = key_buf address (1st arg → RCX via efi_call)
@@ -266,24 +246,12 @@ tui_read_key:
 .rk_end:   mov eax,SCAN_END;   jmp .rk_done
 
 .rk_none:
-    pop rax
-    pop r9
-    pop r8
-    pop rcx
-    pop rdx
     pop rsi
-    pop rbx
     xor eax,eax
     ret
 
 .rk_done:
-    pop rax
-    pop r9
-    pop r8
-    pop rcx
-    pop rdx
     pop rsi
-    pop rbx
     ret
 
 ; ----------------------------------------------------------------------------
