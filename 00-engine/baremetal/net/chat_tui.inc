@@ -187,6 +187,7 @@ draw_input_line:
 ;   Blocks until a key is pressed using BS->WaitForEvent on ConIn->WaitForKey.
 ; ----------------------------------------------------------------------------
 tui_read_key:
+    push rbx
     push rsi
     push rdx
     push rcx
@@ -198,14 +199,17 @@ tui_read_key:
     call tcpc_pump
 
     ; Wait for a key to be available (blocking)
+    ; efi_call remaps: RDI->RCX(1st), RSI->RDX(2nd), RDX->R8(3rd), RCX->R9(4th)
     mov rdi,[con_in]
-    mov rax,[rdi+16]              ; WaitForKey event (offset 16 in SIMPLE_TEXT_INPUT_PROTOCOL)
-    mov rdx,[bs]
-    mov rax,[rdx+96]              ; BS_WAIT_FOR_EVENT
-    mov rcx,1
-    mov r8,rax                    ; event
-    xor r9,r9                     ; index
+    mov rsi,[rdi+16]      ; rsi = WaitForKey event (2nd arg)
+    mov rdx,[bs]          ; rdx = boot services table
+    mov rbx,[rdx+96]      ; rbx = WaitForEvent function pointer
+    mov rdi,1             ; NumberOfEvents = 1 (1st arg)
+    sub rsp,8             ; stack space for Index output
+    mov rdx,rsp           ; Index pointer (3rd arg)
+    mov rax,rbx           ; rax = function pointer for efi_call
     call efi_call
+    add rsp,8
 
     ; Read the key
     mov rdi,[con_in]
@@ -266,6 +270,7 @@ tui_read_key:
     pop rcx
     pop rdx
     pop rsi
+    pop rbx
     xor eax,eax
     ret
 
@@ -276,6 +281,7 @@ tui_read_key:
     pop rcx
     pop rdx
     pop rsi
+    pop rbx
     ret
 
 ; ----------------------------------------------------------------------------
