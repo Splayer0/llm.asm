@@ -212,9 +212,11 @@ tui_read_key:
     add rsp,8
 
     ; Read the key
-    mov rdi,[con_in]
-    lea rsi,[key_buf]
-    mov rax,[rdi+CON_IN_READ_KEY]
+    mov rdi,[con_in]       ; save con_in
+    mov rax,[rdi+CON_IN_READ_KEY]  ; RAX = ReadKey function pointer
+    mov rdi,key_buf         ; RDI = key_buf address (1st arg → RCX via efi_call)
+    xor rsi,rsi             ; no 2nd arg
+    xor rdx,rdx             ; no 3rd arg
     call efi_call
     test rax,rax
     jnz .rk_none
