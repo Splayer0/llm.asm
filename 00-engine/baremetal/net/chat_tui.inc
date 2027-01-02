@@ -339,7 +339,7 @@ tui_insert_char:
     cmp ebx,240
     jae .tic_done
 
-    mov al,[tmp_insert_char]
+    ; al already contains the character (set by caller in tui_handle_key)
     mov [chat_inbuf+ebx],al
     inc dword [chat_inlen]
     mov byte [chat_inbuf+ebx+1],0
