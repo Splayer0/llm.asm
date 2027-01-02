@@ -192,10 +192,9 @@ tui_read_key:
     call net_poll
     call tcpc_pump
 
-    mov rdi,[con_in]       ; save con_in
-    mov rax,[rdi+CON_IN_READ_KEY]  ; RAX = ReadKey function pointer
-    mov rdi,key_buf         ; RDI = key_buf address (1st arg → RCX via efi_call)
-    xor rsi,rsi             ; no 2nd arg
+    mov rdi,[con_in]       ; rdi = con_in (This pointer, 1st arg → RCX)
+    mov rax,[rdi+CON_IN_READ_KEY]  ; rax = ReadKey function pointer
+    mov rsi,key_buf         ; rsi = key_buf address (2nd arg → RDX via efi_call)
     xor rdx,rdx             ; no 3rd arg
     call efi_call
     test rax,rax
